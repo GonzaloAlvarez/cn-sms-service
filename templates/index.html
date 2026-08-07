@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+<form method="get" action="/messages" class="filters">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search text">
+  <input type="text" name="sender" value="{{ sender }}" placeholder="Sender">
+  <input type="date" name="date_from" value="{{ date_from }}">
+  <input type="date" name="date_to" value="{{ date_to }}">
+  <button type="submit">Search</button>
+  {% if q or sender or date_from or date_to %}<a href="/messages">clear</a>{% endif %}
+</form>
+
+<p class="meta">{{ total }} message{{ '' if total == 1 else 's' }}</p>
+
+<table>
+  <thead>
+    <tr><th>Time (UTC)</th><th>Sender</th><th>SIM</th><th>Message</th></tr>
+  </thead>
+  <tbody>
+    {% for m in rows %}
+    <tr>
+      <td class="nowrap">{{ m['received_at'] or '—' }}</td>
+      <td class="nowrap">{{ m['sender'] or '—' }}</td>
+      <td>{{ m['sim_number'] if m['sim_number'] is not none else '—' }}</td>
+      <td><a href="/messages/{{ m['event_id'] | urlencode }}">{{ (m['body'] or '')[:120] }}{% if (m['body'] or '')|length > 120 %}…{% endif %}</a></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4" class="empty">No messages.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if pages > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a href="/messages?q={{ q | urlencode }}&sender={{ sender | urlencode }}&date_from={{ date_from }}&date_to={{ date_to }}&page={{ page - 1 }}">← newer</a>{% endif %}
+  <span>page {{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a href="/messages?q={{ q | urlencode }}&sender={{ sender | urlencode }}&date_from={{ date_from }}&date_to={{ date_to }}&page={{ page + 1 }}">older →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

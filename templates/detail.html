@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Message · SMS Archive{% endblock %}
+{% block content %}
+<p><a href="/messages">← back to list</a></p>
+<dl class="detail">
+  <dt>Received</dt><dd>{{ m['received_at'] or '—' }}</dd>
+  <dt>Sender</dt><dd>{{ m['sender'] or '—' }}</dd>
+  <dt>Recipient</dt><dd>{{ m['recipient'] or '—' }}</dd>
+  <dt>SIM</dt><dd>{{ m['sim_number'] if m['sim_number'] is not none else '—' }}</dd>
+  <dt>Device</dt><dd>{{ m['device_id'] }}</dd>
+  <dt>Event id</dt><dd>{{ m['event_id'] }}</dd>
+  <dt>Message id</dt><dd>{{ m['message_id'] or '—' }}</dd>
+  <dt>Stored</dt><dd>{{ m['stored_at'] }}</dd>
+</dl>
+<h2>Message</h2>
+<pre class="body">{{ m['body'] or '' }}</pre>
+<h2>Raw event</h2>
+<pre class="raw">{{ raw_pretty }}</pre>
+{% endblock %}

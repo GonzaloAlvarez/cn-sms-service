@@ -1,0 +1,27 @@
+# Local (Mac) smoke harness. Mirrors the production hardening so the smoke
+# run validates the same constraints: read_only rootfs, tmpfs /tmp, cap_drop,
+# no-new-privileges, non-root user. Data on a tmpfs — throwaway by design.
+#
+#   docker compose -f compose.local.yml up -d --build
+#   curl -s http://127.0.0.1:18092/healthz
+#   docker compose -f compose.local.yml down
+services:
+  sms-archive:
+    build: .
+    image: cn-sms-service:local
+    ports:
+      - "127.0.0.1:18092:8092"
+    environment:
+      SMS_BIND_HOST: 0.0.0.0
+      SMS_DB_PATH: /data/sms.db
+      SMS_WEBHOOK_SIGNING_KEY: localtest
+      SMS_ALLOWED_DEVICE_ID: ""
+      SMS_UI_HOST: ""
+      SMS_WEBHOOK_HOST: ""
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /data:uid=10001,gid=10001
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

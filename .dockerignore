@@ -1,0 +1,8 @@
+.git/
+.venv/
+.pytest_cache/
+__pycache__/
+tests/
+compose.local.yml
+README.md
+requirements-dev.txt
