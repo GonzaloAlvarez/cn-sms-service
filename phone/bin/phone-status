@@ -1,0 +1,17 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# One screen of health, health checks first. Reads what the watchdog and the
+# exporter last saw; probes nothing itself.
+STATE="${CN_PHONE_STATE:-$HOME/.local/state/cn-phone}"
+export SVDIR="${SVDIR:-$PREFIX/var/service}"
+echo "== services"
+for s in sshd cn-phone-watchdog cn-phone-exporter cn-phone-tunnel; do
+  printf '  %-20s %s\n' "$s" "$(sv status "$s" 2>&1 | cut -d';' -f1)"
+done
+echo "== watchdog (mode: $(cat "$HOME/.config/cn-phone/mode" 2>/dev/null || echo observe))"
+if [ -f "$STATE/metrics.prom" ]; then
+  grep -E '^phone_(service_up|tailnet_vpn_up|tailnet_ping_success|internet_up|battery_level_percent|battery_plugged|tailscale_always_on|watchdog_target_down_seconds|exporter_adb_data)' "$STATE/metrics.prom" | sed 's/^/  /'
+else
+  echo "  no metrics yet"
+fi
+echo "== last events"
+tail -n 8 "$STATE/events.log" 2>/dev/null | sed 's/^/  /' || true

@@ -1,0 +1,5 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# runit service: Prometheus exporter on the tailnet address. Rendered by setup.sh.
+exec 2>&1
+export PYTHONPATH=__PHONE_DIR__ PYTHONUNBUFFERED=1
+exec python -m cnphone.exporter

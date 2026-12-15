@@ -1,0 +1,35 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# After a reboot adbd no longer listens on 5555, and Android switched Wireless
+# debugging off. Switch it on again in Developer options (the pairing done once
+# stays valid), then run this: it finds the wireless-debugging port, connects
+# and puts adbd back on plain TCP 5555.
+#
+# This ROM does not publish the port as a property, so it is found with a
+# connect scan of 30000-49999 on loopback. Ports listed in
+# ~/.config/cn-phone/rearm-exclude (one per line) are skipped: they belong to
+# other services, which keep a half-closed socket for every probe.
+T=127.0.0.1:5555
+EXCLUDE="${HOME}/.config/cn-phone/rearm-exclude"
+state() { adb -s "$1" get-state 2>/dev/null </dev/null; }
+
+adb connect "$T" >/dev/null 2>&1 </dev/null
+if [ "$(state "$T")" = device ]; then echo "already armed on $T"; exit 0; fi
+adb disconnect "$T" >/dev/null 2>&1 </dev/null
+
+ports=$(nmap -n -Pn -sT -p 30000-49999 --open -oG - 127.0.0.1 2>/dev/null </dev/null | grep -o '[0-9]*/open' | cut -d/ -f1)
+for p in $ports; do
+  if [ -f "$EXCLUDE" ] && grep -qx "$p" "$EXCLUDE"; then continue; fi
+  adb connect "127.0.0.1:$p" >/dev/null 2>&1 </dev/null
+  if [ "$(state "127.0.0.1:$p")" = device ]; then
+    echo "wireless debugging answered on port $p"
+    adb -s "127.0.0.1:$p" tcpip 5555 </dev/null
+    sleep 3
+    adb disconnect >/dev/null 2>&1 </dev/null
+    adb connect "$T" </dev/null
+    [ "$(state "$T")" = device ] && { echo "armed on $T"; exit 0; }
+    echo "switched to tcpip but $T does not answer"; exit 1
+  fi
+  adb disconnect "127.0.0.1:$p" >/dev/null 2>&1 </dev/null
+done
+echo "no wireless-debugging port answered: switch Wireless debugging on in Developer options"
+exit 1

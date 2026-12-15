@@ -6,3 +6,4 @@ tests/
 compose.local.yml
 README.md
 requirements-dev.txt
+phone/

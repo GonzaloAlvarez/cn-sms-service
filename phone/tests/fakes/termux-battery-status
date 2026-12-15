@@ -1,0 +1,2 @@
+#!/data/data/com.termux/files/usr/bin/sh
+cat "$CN_PHONE_FIXTURES/termux_battery_status.txt"

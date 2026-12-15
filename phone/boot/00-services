@@ -1,0 +1,6 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Run by Termux:Boot after the phone starts: hold the wake lock so Android does
+# not suspend Termux, then start the runit services (sshd on 8022 and the
+# cn-phone services that are enabled).
+termux-wake-lock
+. /data/data/com.termux/files/usr/etc/profile.d/start-services.sh

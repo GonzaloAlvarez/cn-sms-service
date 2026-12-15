@@ -1,0 +1,12 @@
+{
+  "bssid": "2001:db8::1",
+  "frequency_mhz": 5580,
+  "ip": "192.168.1.50",
+  "link_speed_mbps": 866,
+  "mac_address": "2001:db8::1",
+  "network_id": -1,
+  "rssi": -42,
+  "ssid": "HomeWifi",
+  "ssid_hidden": true,
+  "supplicant_state": "COMPLETED"
+}

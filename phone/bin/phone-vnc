@@ -1,0 +1,42 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# droidVNC-NG without touching the screen, through its intent interface
+# (https://github.com/bk138/droidVNC-NG/blob/master/doc/Intent-Interface.md).
+#   phone-vnc status    one complete request for the web client page
+#   phone-vnc start     start the server with the app's saved settings
+#   phone-vnc stop
+#   phone-vnc restart
+# The access key shown on the app's start screen must be in
+# ~/.config/cn-phone/vnc-access-key (mode 600).
+# Status is a full GET on purpose: a connection that is opened and dropped makes
+# the app's server go silent for up to a minute.
+PKG=net.christianbeier.droidvnc_ng
+KEY_FILE="${HOME}/.config/cn-phone/vnc-access-key"
+URL="${CN_PHONE_VNC_URL:-http://127.0.0.1:5800/vnc.html}"
+
+status() {
+  code=$(curl -s -o /dev/null --max-time 20 -w '%{http_code}' "$URL" </dev/null)
+  if [ "$code" = 200 ]; then echo "vnc: up (web client page served)"; return 0; fi
+  echo "vnc: down (http ${code:-none})"; return 1
+}
+
+intent() {
+  [ -s "$KEY_FILE" ] || { echo "no access key in $KEY_FILE" >&2; return 2; }
+  key=$(cat "$KEY_FILE")
+  args="start-foreground-service -n $PKG/.MainService -a $PKG.$1 --es $PKG.EXTRA_ACCESS_KEY $key"
+  # no screen-capture dialog: nobody is there to accept it
+  [ "$1" = ACTION_START ] && args="$args --ez $PKG.EXTRA_FALLBACK_SCREEN_CAPTURE true"
+  if [ "$(getprop service.adb.tcp.port)" = 5555 ] && [ "$(phone-adb get-state 2>/dev/null </dev/null)" = device ]; then
+    phone-adb shell "am $args" </dev/null
+  else
+    # shellcheck disable=SC2086
+    am $args </dev/null
+  fi
+}
+
+case "$1" in
+  status) status ;;
+  start) intent ACTION_START && sleep 5 && status ;;
+  stop) intent ACTION_STOP ;;
+  restart) intent ACTION_STOP; sleep 3; intent ACTION_START && sleep 5 && status ;;
+  *) echo "usage: phone-vnc status|start|stop|restart" >&2; exit 2 ;;
+esac

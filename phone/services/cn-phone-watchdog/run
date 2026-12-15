@@ -1,0 +1,5 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# runit service: the watchdog loop (see phone/README.md). Rendered by setup.sh.
+exec 2>&1
+export PYTHONPATH=__PHONE_DIR__ PYTHONUNBUFFERED=1
+exec python -m cnphone.watchdog

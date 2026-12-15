@@ -1,0 +1,60 @@
+ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)
+Last Timestamp of Persistence Into Persistent Storage: 2026-12-15 23:38:57.078
+  package: me.capcom.smsgateway
+    Historical Process Exit for uid=10073
+        ApplicationExitInfo #0:
+          timestamp=2026-12-07 13:40:41.682
+          pid=17932
+          realUid=10073
+          packageUid=10073
+          definingUid=10073
+          user=0
+          process=me.capcom.smsgateway
+          reason=2 (SIGNALED)
+          subreason=4 (TRIM EMPTY)
+          status=9
+          importance=125
+          pss=35MB
+          rss=100MB
+          description=null
+          state=empty
+          trace=null
+        ApplicationExitInfo #1:
+          timestamp=2026-11-28 13:47:44.691
+          pid=23190
+          realUid=10073
+          packageUid=10073
+          definingUid=10073
+          user=0
+          process=me.capcom.smsgateway
+          reason=2 (SIGNALED)
+          subreason=17 (ISOLATED NOT NEEDED)
+          status=9
+          importance=125
+          pss=36MB
+          rss=103MB
+          description=null
+          state=empty
+          trace=null
+        ApplicationExitInfo #2:
+          timestamp=2026-11-19 13:38:26.501
+          pid=23864
+          realUid=10073
+          packageUid=10073
+          definingUid=10073
+          user=0
+          process=me.capcom.smsgateway
+          reason=2 (SIGNALED)
+          subreason=4 (TRIM EMPTY)
+          status=9
+          importance=125
+          pss=42MB
+          rss=108MB
+          description=null
+          state=empty
+          trace=null
+        ApplicationExitInfo #3:
+          timestamp=2026-11-10 13:54:37.314
+          pid=10002
+          realUid=10073
+          packageUid=10073

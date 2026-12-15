@@ -1,0 +1,4 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Pause before runit starts ssh again, so a refused key or a dead network does
+# not turn into a connection attempt every second against the VPS's public sshd.
+sleep 30

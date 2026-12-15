@@ -1,0 +1,2 @@
+#!/data/data/com.termux/files/usr/bin/sh
+echo "am $*" >> "$CN_PHONE_FAKE_LOG"

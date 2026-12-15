@@ -1,0 +1,14 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Fake adb for the container smoke test: answers from the fixtures and logs every call.
+F="$CN_PHONE_FIXTURES"; echo "adb $*" >> "$CN_PHONE_FAKE_LOG"
+case "$*" in
+  *get-state*) echo device ;;
+  *connect*) echo "connected" ;;
+  *'@@@ stat'*) echo "@@@ stat"; head -1 "$F/proc_stat.txt"; grep '^btime' "$F/proc_stat.txt"; echo "@@@ loadavg"; cat "$F/proc_loadavg.txt"; echo "@@@ netdev"; cat "$F/proc_net_dev.txt" ;;
+  *'@@@ exit_'*) for a in tailscale droidvnc smsgate; do echo "@@@ exit_$a"; cat "$F/exitinfo_$a.txt"; done; echo "@@@ exit_termux"
+                 echo "@@@ always_on"; echo null; echo "@@@ deviceidle"; cat "$F/deviceidle.txt"
+                 echo "@@@ telephony"; cat "$F/telephony.txt"; echo "@@@ thermal"; cat "$F/thermal.txt" ;;
+  *'@@@ versions'*) echo "@@@ versions"; cat "$F/versions.txt"; echo "@@@ props"; echo "ro.product.model=HD1905"; echo "ro.build.version.release=12" ;;
+  *'settings get secure enabled_accessibility_services'*) echo "net.christianbeier.droidvnc_ng/net.christianbeier.droidvnc_ng.InputService" ;;
+esac
+exit 0

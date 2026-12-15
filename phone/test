@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# cn-sms-service/phone/test — off-device smoke test of the Termux side.
+#
+# Runs in termux/termux-docker (Termux's userspace, no Android runtime), the same
+# way amun/test does its Termux modes: TERMUX_VERSION and termux-exec's LD_PRELOAD
+# are injected because the real app provides them and the image does not.
+# Android itself is replaced by fakes on PATH (tests/fakes) that answer from the
+# captured fixtures and log every call, and by stub HTTP servers.
+#
+# What it proves: setup.sh installs and is idempotent; a new service stays
+# disabled; the watchdog runs nothing in observe mode and exactly the expected
+# command in enforce mode; no denylisted command is ever issued; the exporter
+# serves valid Prometheus text; events reach the Loki stub; a runit service
+# starts from the rendered run script.
+# What it cannot prove: anything Android does. That is the drills in README.md.
+set -euo pipefail
+
+IMAGE="${TERMUX_DOCKER_IMAGE:-termux/termux-docker:aarch64}"
+PROMTOOL_IMAGE="${PROMTOOL_IMAGE:-prom/prometheus:v2.55.0}"
+P=/data/data/com.termux/files/usr
+C="cn-phone-test-$$"
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+FAIL=0
+
+tx() {
+  docker exec --user system -e TERMUX_VERSION=docker \
+    -e "LD_PRELOAD=$P/lib/libtermux-exec-ld-preload.so" \
+    "$C" "$P/bin/bash" -l -c "$*"
+}
+ok() { printf '  PASS  %s\n' "$1"; }
+bad() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL + 1)); }
+check() { if tx "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
+cleanup() { docker rm -f "$C" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+docker info >/dev/null 2>&1 || { echo "Docker is required"; exit 1; }
+echo "[host] container $C from $IMAGE"
+docker run -d --name "$C" --security-opt seccomp=unconfined \
+  -v "$REPO:/workspace/cn-sms-service:ro" "$IMAGE" sleep infinity >/dev/null
+
+# The fakes and the test environment, for the steps that should not touch real tools.
+ENVS='export CN_PHONE_FIXTURES=$HOME/cn-sms-service/phone/tests/fixtures CN_PHONE_FAKE_LOG=$HOME/fake.log CN_PHONE_SCENARIO=$HOME/scenario CN_PHONE_TAILNET_IP=127.0.0.1 CN_PHONE_LOKI_URL=http://127.0.0.1:3100/loki/api/v1/push CN_PHONE_INTERNET_URL=http://127.0.0.1:8080/health CN_PHONE_SSHD_PORT=8080 PYTHONPATH=$HOME/cn-sms-service/phone PATH=$HOME/cn-sms-service/phone/tests/fakes:$PATH'
+
+echo "[1] setup.sh installs"
+tx 'cp -r /workspace/cn-sms-service $HOME/cn-sms-service && cd $HOME/cn-sms-service/phone && ./setup.sh' 2>&1 | sed 's/^/      /' | tail -12
+check "helpers are on PATH" 'command -v phone-adb phone-adb-rearm phone-vnc phone-status'
+check "the three services exist and are disabled" 'for s in watchdog exporter tunnel; do test -f $PREFIX/var/service/cn-phone-$s/down && test -x $PREFIX/var/service/cn-phone-$s/run || exit 1; done'
+check "run scripts point at the checkout" 'grep -q "PYTHONPATH=$HOME/cn-sms-service/phone" $PREFIX/var/service/cn-phone-watchdog/run'
+check "tunnel service pauses before restarting" 'grep -q "sleep 30" $PREFIX/var/service/cn-phone-tunnel/finish'
+check "tunnel key generated, private half 0600" 'test "$(stat -c %a $HOME/.config/cn-phone/tunnel_key)" = 600 && grep -q "client=oneplus-7t" $HOME/.config/cn-phone/tunnel_key.pub'
+check "VPS host key pinned" 'ssh-keygen -F hs.gn.al -f $HOME/.config/cn-phone/tunnel_known_hosts'
+check "default mode is observe" 'test "$(cat $HOME/.config/cn-phone/mode)" = observe'
+check "boot script installed" 'test -x $HOME/.termux/boot/00-services'
+
+echo "[2] setup.sh is idempotent"
+SUM='find $PREFIX/var/service/cn-phone-* $HOME/.config/cn-phone $HOME/.termux/boot -type f ! -path "*/supervise/*" ! -path "*/log/*" | sort | xargs sha256sum | sha256sum'
+before=$(tx "$SUM")
+tx 'cd $HOME/cn-sms-service/phone && ./setup.sh' >/dev/null 2>&1
+after=$(tx "$SUM")
+if [ "$before" = "$after" ]; then ok "second run changed no file (tunnel key kept)"; else bad "second run changed files"; fi
+
+echo "[3] watchdog rounds against the fakes"
+tx "$ENVS; nohup python \$HOME/cn-sms-service/phone/tests/fakes/stub_servers.py \$HOME/loki.pushed >/dev/null 2>&1 & sleep 2; echo tun-down > \$HOME/scenario; : > \$HOME/fake.log"
+tx "$ENVS; python - <<'PY'
+import json, time
+from cnphone import watchdog, loki, config
+config.STATE_DIR.mkdir(parents=True, exist_ok=True)
+report, t0 = {}, 1000.0
+for now in (t0, t0 + 60, t0 + 120, t0 + 180, t0 + 300):      # the VPN interface is gone the whole time
+    for e in watchdog.step(report, now, 'observe'):
+        watchdog.record(e)
+json.dump(report, open(str(config.STATE_DIR / 'observe.json'), 'w'))
+PY" >/dev/null
+check "observe mode: the two rungs were logged as would-repair" 'grep -c would-repair $HOME/.local/state/cn-phone/events.log | grep -qx 2'
+check "observe mode: no am command was issued" '! grep -q "^am \|shell am " $HOME/fake.log'
+tx "$ENVS; : > \$HOME/fake.log; python - <<'PY'
+from cnphone import watchdog
+report, t0 = {}, 5000.0
+for now in (t0, t0 + 60, t0 + 120, t0 + 180, t0 + 300):
+    for e in watchdog.step(report, now, 'enforce'):
+        watchdog.record(e)
+PY" >/dev/null
+check "enforce mode: CONNECT_VPN broadcast sent once, through adb" 'test "$(grep -c "am broadcast -n com.tailscale.ipn/.IPNReceiver -a com.tailscale.ipn.CONNECT_VPN" $HOME/fake.log)" = 1'
+check "enforce mode: AutomationActivity started once" 'test "$(grep -c "am start -n com.tailscale.ipn/.AutomationActivity" $HOME/fake.log)" = 1'
+check "denylist never issued (force-stop, svc wifi, reboot, pm clear)" '! grep -E "force-stop|svc wifi|svc data|reboot|pm clear|pm uninstall" $HOME/fake.log'
+tx "$ENVS; echo up > \$HOME/scenario; python -c 'from cnphone import loki; print(loki.flush())'" >/dev/null
+check "events reached the Loki stub with the phone's labels" 'grep -q "\"host\": \"oneplus-7t\"" $HOME/loki.pushed && grep -q "\"stack\": \"cn-phone\"" $HOME/loki.pushed'
+check "spool is empty after delivery" 'test ! -s $HOME/.local/state/cn-phone/loki.spool'
+
+echo "[4] exporter serves valid metrics"
+tx "$ENVS; cp \$HOME/.local/state/cn-phone/observe.json \$HOME/.local/state/cn-phone/watchdog.json; nohup python -m cnphone.exporter >\$HOME/exporter.log 2>&1 & sleep 9; curl -s -o \$HOME/metrics.txt -w '%{http_code}' http://127.0.0.1:9108/metrics > \$HOME/metrics.code; curl -s http://127.0.0.1:9108/healthz > \$HOME/healthz.txt"
+check "/metrics answers 200 and /healthz says ok" 'test "$(cat $HOME/metrics.code)" = 200 && grep -qx ok $HOME/healthz.txt'
+check "battery, Wi-Fi, CPU, app exits and watchdog state are present" 'for m in phone_battery_level_percent phone_wifi_rssi_dbm "phone_cpu_seconds_total{mode=\"idle\"}" "phone_app_exits_24h{app=\"droidvnc\"}" phone_tailnet_vpn_up phone_watchdog_enforcing "phone_exporter_adb_data 1"; do grep -q "^$m" $HOME/metrics.txt || { echo missing $m; exit 1; }; done'
+if docker exec --user system "$C" cat /data/data/com.termux/files/home/metrics.txt | docker run --rm -i --entrypoint promtool "$PROMTOOL_IMAGE" check metrics >/tmp/cn-phone-promtool.$$ 2>&1; then
+  ok "promtool check metrics accepts the output"
+else
+  bad "promtool check metrics"; sed 's/^/      /' /tmp/cn-phone-promtool.$$ | head -8
+fi
+rm -f /tmp/cn-phone-promtool.$$
+
+echo "[5] a runit service starts from the rendered run script"
+tx 'cd $HOME/cn-sms-service/phone && ./setup.sh --enable watchdog' 2>&1 | grep -E "enabled|watchdog:" | sed 's/^/      /'
+sleep 8
+check "cn-phone-watchdog is running under runit" 'export SVDIR=$PREFIX/var/service; sv status cn-phone-watchdog | grep -q "^run:"'
+check "it wrote its report" 'test -s $HOME/.local/state/cn-phone/watchdog.json'
+tx 'cd $HOME/cn-sms-service/phone && ./setup.sh --disable watchdog' >/dev/null 2>&1
+check "--disable stops it and leaves it disabled" 'export SVDIR=$PREFIX/var/service; test -f $SVDIR/cn-phone-watchdog/down && sv status cn-phone-watchdog | grep -q "^down:"'
+
+echo
+if [ "$FAIL" = 0 ]; then echo "ALL PASSED"; else echo "$FAIL FAILED"; exit 1; fi

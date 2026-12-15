@@ -1,0 +1,10 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# adb against this phone's own adbd on 127.0.0.1:5555, connecting first if needed.
+#   phone-adb shell <command>
+#   phone-adb install some.apk
+#   phone-adb exec-out screencap -p > screen.png
+# In a script fed over ssh, close stdin (`phone-adb shell ... </dev/null`): adb reads
+# stdin and would swallow the rest of the script.
+T=127.0.0.1:5555
+[ "$(adb -s $T get-state 2>/dev/null </dev/null)" = device ] || adb connect $T >/dev/null 2>&1 </dev/null
+exec adb -s $T "$@"

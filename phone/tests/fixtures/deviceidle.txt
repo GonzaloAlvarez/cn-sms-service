@@ -1,0 +1,5 @@
+user,com.tailscale.ipn,10422
+user,com.termux.api,10424
+user,com.termux.boot,10424
+user,com.termux,10424
+user,me.capcom.smsgateway,10073

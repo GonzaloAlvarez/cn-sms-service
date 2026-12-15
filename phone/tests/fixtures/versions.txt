@@ -1,0 +1,6 @@
+com.tailscale.ipn versionName=1.106.5-t051131ddb-ga2299de8f
+net.christianbeier.droidvnc_ng versionName=2.22.3
+me.capcom.smsgateway versionName=1.70.0
+com.termux versionName=0.118.3
+com.termux.api versionName=0.54.1
+com.termux.boot versionName=0.8.1

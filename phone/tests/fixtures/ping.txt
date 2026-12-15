@@ -1,0 +1,8 @@
+PING 100.64.0.1 (100.64.0.1) 56(84) bytes of data.
+64 bytes from 100.64.0.1: icmp_seq=1 ttl=64 time=125 ms
+64 bytes from 100.64.0.1: icmp_seq=2 ttl=64 time=133 ms
+64 bytes from 100.64.0.1: icmp_seq=3 ttl=64 time=136 ms
+
+--- 100.64.0.1 ping statistics ---
+3 packets transmitted, 3 received, 0% packet loss, time 2003ms
+rtt min/avg/max/mdev = 125.977/132.057/136.209/4.414 ms

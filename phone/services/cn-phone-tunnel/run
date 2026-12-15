@@ -1,0 +1,16 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# runit service: the second door. An outbound ssh to the VPS whose key can do one
+# thing there: listen on 127.0.0.1:28022 and forward it to this phone's sshd.
+# It works whenever the phone has internet, with or without Tailscale.
+#
+# The bind address is written out in full: the VPS allows exactly
+# "127.0.0.1:28022", and a bare port would be sent as "localhost" and refused.
+exec 2>&1
+CONF="$HOME/.config/cn-phone"
+exec ssh -N -T \
+  -o BatchMode=yes -o IdentitiesOnly=yes -i "$CONF/tunnel_key" \
+  -o UserKnownHostsFile="$CONF/tunnel_known_hosts" -o StrictHostKeyChecking=yes \
+  -o ExitOnForwardFailure=yes -o ConnectTimeout=20 \
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  -R 127.0.0.1:28022:127.0.0.1:8022 \
+  phonetunnel@hs.gn.al

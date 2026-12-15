@@ -1,0 +1,38 @@
+ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)
+Last Timestamp of Persistence Into Persistent Storage: 2026-12-15 23:38:57.078
+  package: com.tailscale.ipn
+    Historical Process Exit for uid=10422
+        ApplicationExitInfo #0:
+          timestamp=2026-10-08 06:28:33.057
+          pid=14333
+          realUid=10422
+          packageUid=10422
+          definingUid=10422
+          user=0
+          process=com.tailscale.ipn
+          reason=10 (USER REQUESTED)
+          subreason=0 (UNKNOWN)
+          status=0
+          importance=125
+          pss=82MB
+          rss=74MB
+          description=stop com.tailscale.ipn due to installPackageLI
+          state=empty
+          trace=null
+        ApplicationExitInfo #1:
+          timestamp=2026-08-21 06:27:31.705
+          pid=7430
+          realUid=10422
+          packageUid=10422
+          definingUid=10422
+          user=0
+          process=com.tailscale.ipn
+          reason=10 (USER REQUESTED)
+          subreason=0 (UNKNOWN)
+          status=0
+          importance=125
+          pss=84MB
+          rss=84MB
+          description=stop com.tailscale.ipn due to installPackageLI
+          state=empty
+          trace=null
