@@ -64,7 +64,8 @@ It never toggles Wi-Fi, force-stops an app or reboots: Wi-Fi is the only data pa
 | Setting | Why |
 |---|---|
 | Always-on VPN = Tailscale (Settings → VPN → Tailscale ⓘ), "Block connections" off | Android restarts the VPN after an update of the app and at boot |
-| Battery optimisation exemption for Termux, Termux:API, Termux:Boot, droidVNC-NG (`dumpsys deviceidle whitelist +<package>`) | OxygenOS kills background apps otherwise |
+| Battery optimisation exemption for Termux, Termux:API, Termux:Boot, droidVNC-NG (`dumpsys deviceidle whitelist +<package>`) | Android's own Doze leaves them alone |
+| droidVNC-NG: App info → Battery usage → **Allow background activity** and **Allow auto launch** (OxygenOS's own switches, UI only) | OxygenOS freezes a background app about 30 s after the screen turns off; a frozen droidVNC-NG accepts connections and never answers, which is what "VNC does not connect" looked like |
 | `device_config put activity_manager max_phantom_processes 2147483647` (with sync disabled) | Android 12 kills Termux's child processes otherwise |
 | droidVNC-NG: Start on Boot on; Intent API access key = the content of `~/.config/cn-phone/vnc-access-key` | VNC returns after a reboot and can be restarted without a tap |
 | Termux:Boot and Termux:API installed from F-Droid, same source as Termux | boot start; battery and Wi-Fi readings without adb |
@@ -95,7 +96,7 @@ am broadcast -n com.tailscale.ipn/.IPNReceiver -a com.tailscale.ipn.CONNECT_VPN
 
 The session drops when the VPN comes up; reconnect over the tailnet. If the broadcast does nothing, with adb armed: `phone-adb shell am start -n com.tailscale.ipn/.AutomationActivity -a com.tailscale.ipn.CONNECT_VPN`, or look at the screen (`phone-ui wake; phone-ui shot s.png`).
 
-**VNC does not answer.** `phone-vnc status`, then `phone-vnc restart`. Never test ports 5800/5900 with a connect-and-drop probe (`nc -z`, a port scan): the app's server goes silent for up to a minute after one. Use a complete request, as `phone-vnc status` does.
+**VNC does not answer.** `phone-vnc status`, then `phone-vnc restart`. If the port accepts connections and nothing comes back, the app is frozen: `phone-adb shell 'grep freezer /proc/$(pidof net.christianbeier.droidvnc_ng)/cgroup'` shows `/frozen`, and `phone-ui wake` thaws it at once. The lasting fix is the "Allow background activity" switch in the table above; check that it is still on.
 
 **adb is not armed** (after every reboot). In VNC: Settings → System settings → Developer options → Wireless debugging: on. The watchdog re-arms adb within five minutes; by hand `phone-adb-rearm`. Pairing is not needed again.
 
@@ -124,6 +125,7 @@ Android itself cannot be tested off the device. What was exercised on the real p
 | 2026-12-15 | `CONNECT_VPN` broadcast as the Termux user, no adb | VPN up within seconds |
 | 2026-12-15 | `phone-vnc stop` / `start` through the intent interface; wrong key | stops and starts without a dialog; wrong key refused |
 | 2026-12-15 | Always-on VPN set through the settings screen | `always_on_vpn_app=com.tailscale.ipn`, lockdown 0 |
+| 2026-12-16 | droidVNC-NG with the screen off, before and after "Allow background activity" | before: frozen 30 s after screen-off (`freezer:/frozen`), requests queue unanswered; after: still serving after 4 minutes of screen-off |
 | 2026-12-15 | adb from klaus through an ssh forward (the path scrcpy uses) | accepted after the one-time dialog; the scrcpy window itself was not looked at |
 
 Not yet verified: a reboot (Termux:Boot, Always-on VPN and droidVNC-NG's start on boot), an update of Tailscale with Always-on VPN set, and the watchdog in `enforce` mode.
@@ -140,4 +142,5 @@ Not yet verified: a reboot (Termux:Boot, Always-on VPN and droidVNC-NG's start o
 - adb on `127.0.0.1:5555` does not survive a reboot (the shell user cannot make it persistent). One switch in the UI brings it back.
 - The phone has no mobile-data fallback: both SIMs have voice and SMS only. If its Wi-Fi goes, nothing reaches it.
 - `phone-ui dump` (uiautomator) fails on this phone with "could not get idle state"; use `phone-ui shot`.
+- OxygenOS's "Allow background activity" and "Allow auto launch" exist only in its settings UI; they cannot be read or set through adb, so after an app reinstall they have to be set again by hand (screenshots and taps).
 - adbd listens on port 5555 on the phone's Wi-Fi as well as on loopback. It accepts authorised keys only.

@@ -7,8 +7,9 @@
 #   phone-vnc restart
 # The access key shown on the app's start screen must be in
 # ~/.config/cn-phone/vnc-access-key (mode 600).
-# Status is a full GET on purpose: a connection that is opened and dropped makes
-# the app's server go silent for up to a minute.
+# Status is a full GET on purpose: when OxygenOS has frozen the app (screen off,
+# "Allow background activity" not set for it) the port still accepts connections
+# and nothing answers, so only a served page proves it is alive.
 PKG=net.christianbeier.droidvnc_ng
 KEY_FILE="${HOME}/.config/cn-phone/vnc-access-key"
 URL="${CN_PHONE_VNC_URL:-http://127.0.0.1:5800/vnc.html}"

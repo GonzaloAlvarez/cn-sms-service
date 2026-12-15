@@ -24,8 +24,9 @@ DOWNLOAD_INTERVAL = int(_env("CN_PHONE_DOWNLOAD_INTERVAL", str(6 * 3600)))
 
 SSHD_PORT = int(_env("CN_PHONE_SSHD_PORT", "8022"))
 SMSGATE_HEALTH_URL = _env("CN_PHONE_SMSGATE_URL", "http://127.0.0.1:8080/health")
-# A complete request for a real page. Never a bare connect: droidVNC-NG's server
-# goes silent for up to a minute after a connection that is opened and dropped.
+# A complete request for a real page: the check proves the app is serving, not
+# only that the kernel still holds its listening socket (OxygenOS freezes a
+# background app when the screen goes off, and a frozen app still "accepts").
 VNC_URL = _env("CN_PHONE_VNC_URL", "http://127.0.0.1:5800/vnc.html")
 VNC_CHECK_INTERVAL = int(_env("CN_PHONE_VNC_INTERVAL", "120"))
 WATCHDOG_INTERVAL = int(_env("CN_PHONE_WATCHDOG_INTERVAL", "60"))

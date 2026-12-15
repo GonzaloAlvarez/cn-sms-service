@@ -10,8 +10,7 @@ Two kinds of source:
     cached, because each call costs a round trip through adbd.
 
 Local services (sshd, SMSGate, VNC, the tunnel) are checked by the watchdog
-only. The exporter republishes its last results instead of probing again:
-droidVNC-NG's web server does not take probing well.
+only; the exporter republishes its last results instead of probing again.
 """
 
 import json
