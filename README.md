@@ -62,6 +62,10 @@ Never `cp` the live DB.
 
 ## Phone-side setup
 
+The phone itself (watchdog, metrics, the ssh tunnel that keeps it reachable when
+Tailscale is down, VNC upkeep, the ways in and the repairs) has its own runbook:
+[phone/README.md](phone/README.md). What follows is only the SMSGate part.
+
 SMSGate app in Local Server mode; webhook signing key = `SMS_WEBHOOK_SIGNING_KEY`;
 register `sms:received`, `system:ping`, `app:started` → the ingest URL (see
 cn-root-docker README / homelab docs for the Termux registration one-liners).

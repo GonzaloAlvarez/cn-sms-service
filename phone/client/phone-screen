@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# phone-screen: the SMS phone's screen in a window on this Mac, with mouse and
+# keyboard, through scrcpy over an ssh port-forward to the phone's own adbd.
+#
+#   phone-screen          over the tailnet            (ssh host `phone`)
+#   phone-screen --oob    through the VPS second door (ssh host `phone-oob`), when Tailscale is down
+#
+# It needs no app on the phone and works on the lock screen, which makes it a
+# better interactive screen than VNC. It does need adb armed on the phone
+# (`phone-status` there; lost at reboot until Wireless debugging is switched on).
+#
+# One-time setup on this Mac: brew install scrcpy android-platform-tools, the
+# ssh hosts `phone` and `phone-oob` (cn-sms-service/phone/README.md), and this
+# Mac's adb key accepted on the phone (the first `adb connect` raises a dialog
+# there: tick "Always allow", then Allow).
+set -euo pipefail
+HOST=phone
+[ "${1:-}" = --oob ] && HOST=phone-oob
+PORT="${PHONE_SCREEN_PORT:-15555}"
+command -v scrcpy >/dev/null || { echo "scrcpy is not installed: brew install scrcpy" >&2; exit 1; }
+
+ssh -o BatchMode=yes -o ExitOnForwardFailure=yes -N -L "127.0.0.1:${PORT}:127.0.0.1:5555" "$HOST" &
+TUNNEL=$!
+trap 'adb disconnect "127.0.0.1:${PORT}" >/dev/null 2>&1 || true; kill "$TUNNEL" 2>/dev/null || true' EXIT
+for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z 127.0.0.1 "$PORT" >/dev/null 2>&1 && break; sleep 1; done
+
+adb connect "127.0.0.1:${PORT}" >/dev/null
+state=$(adb -s "127.0.0.1:${PORT}" get-state 2>/dev/null || true)
+if [ "$state" != device ]; then
+  echo "adb did not connect (state: ${state:-none}). Is adb armed on the phone, and is this Mac's adb key accepted there?" >&2
+  exit 1
+fi
+# Modest settings: the link is a phone on home Wi-Fi behind a relay or a NAT.
+scrcpy -s "127.0.0.1:${PORT}" --max-size 1280 --video-bit-rate 2M --max-fps 20 --no-audio "${@:2}"
