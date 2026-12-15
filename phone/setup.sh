@@ -10,7 +10,7 @@
 #
 # What it installs:
 #   * Termux packages it needs and that are missing (it never upgrades the rest)
-#   * helpers on PATH: phone-adb, phone-adb-rearm, phone-vnc, phone-status
+#   * helpers on PATH: phone-adb, phone-adb-rearm, phone-vnc, phone-ui, phone-status
 #   * runit services cn-phone-watchdog, cn-phone-exporter, cn-phone-tunnel
 #   * ~/.termux/boot/00-services for Termux:Boot
 #   * ~/.config/cn-phone: mode, the tunnel key (generated here, never leaves the
@@ -107,6 +107,7 @@ done
 if [ "$RESTART" = 1 ]; then
   for s in $SERVICES; do
     [ -f "$SVDIR/$s/down" ] && continue
+    [ "$s" = cn-phone-tunnel ] && continue     # a shell script only: restarting it would just drop the tunnel
     sv restart "$s" >/dev/null 2>&1 || true; log "$s restarted"
   done
 fi
