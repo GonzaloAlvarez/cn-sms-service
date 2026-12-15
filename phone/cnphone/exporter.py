@@ -36,7 +36,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def tailnet_address_present():
-    return parse.iface_address(run(["ifconfig"], timeout=10)[1], config.TAILNET_IFACE) == config.TAILNET_IP
+    return parse.has_address(run(["ifconfig"], timeout=10)[1], config.TAILNET_IP)
 
 
 def start_server():

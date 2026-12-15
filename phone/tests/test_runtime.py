@@ -41,7 +41,7 @@ def snapshot(adb=True):
 
 WATCHDOG = {
     "ts": NOW - 5, "mode": "observe", "spool": 3,
-    "last": {"tun0_up": True, "ping_ok": True, "ping_ms": 132.0, "internet_up": True, "sshd_ok": True,
+    "last": {"vpn_up": True, "ping_ok": True, "ping_ms": 132.0, "internet_up": True, "sshd_ok": True,
              "smsgate_ok": True, "vnc_ok": True, "vnc_seconds": 0.012, "vnc_accessibility": True,
              "adb_armed": True, "tunnel_ok": False},
     "targets": {"tailscale": {"down_since": None}, "vnc": {"down_since": NOW - 300}},
@@ -167,7 +167,7 @@ def test_spool_is_capped(tmp_path):
 
 def looker(**overrides):
     def look(last, now):
-        obs = {"tun0_up": True, "smsgate_ok": True, "adb_armed": True, "vnc_ok": True, "vnc_accessibility": True}
+        obs = {"vpn_up": True, "smsgate_ok": True, "adb_armed": True, "vnc_ok": True, "vnc_accessibility": True}
         obs.update(overrides)
         return obs, dict(last, **obs)
     return look
@@ -177,7 +177,7 @@ def test_observe_mode_runs_nothing():
     ran, report = [], {}
     for now in (0, 60, 120, 180, 240, 300):
         events = watchdog.step(report, now, "observe", do=lambda *a: ran.append(a) or (True, "x"),
-                               look=looker(tun0_up=False))
+                               look=looker(vpn_up=False))
     assert ran == []
     assert report["repairs"] == {"tailscale|broadcast_connect|observed": 1,
                                  "tailscale|activity_connect|observed": 1}
@@ -189,7 +189,7 @@ def test_enforce_mode_runs_the_due_repair_and_counts_the_result():
     outcomes = iter([(True, "adb"), (False, "adb")])
     for now in (0, 60, 120, 180, 240, 300):
         watchdog.step(report, now, "enforce", do=lambda name, armed: ran.append((name, armed)) or next(outcomes),
-                      look=looker(tun0_up=False))
+                      look=looker(vpn_up=False))
     assert ran == [("broadcast_connect", True), ("activity_connect", True)]
     assert report["repairs"] == {"tailscale|broadcast_connect|ok": 1, "tailscale|activity_connect|failed": 1}
     assert report["mode"] == "enforce" and report["ts"] == 300
@@ -197,9 +197,9 @@ def test_enforce_mode_runs_the_due_repair_and_counts_the_result():
 
 def test_report_round_trips_through_json():
     report = {}
-    watchdog.step(report, 0, "observe", look=looker(tun0_up=False))
+    watchdog.step(report, 0, "observe", look=looker(vpn_up=False))
     report = json.loads(json.dumps(report))
-    events = watchdog.step(report, 120, "observe", look=looker(tun0_up=False))
+    events = watchdog.step(report, 120, "observe", look=looker(vpn_up=False))
     assert [e["event"] for e in events] == ["would-repair"]
 
 

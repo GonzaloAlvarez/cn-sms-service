@@ -136,3 +136,11 @@ def test_versions():
 def test_sections():
     out = parse.sections("noise\n@@@ a\n1\n2\n@@@ b\n\n@@@ c\nx")
     assert out == {"a": "1\n2", "b": "", "c": "x"}
+
+
+def test_tailnet_is_found_by_address_whatever_the_interface_is_called():
+    text = fx("ifconfig")
+    assert parse.has_address(text, "100.64.0.33")
+    assert parse.has_address(text.replace("tun0:", "tun1:"), "100.64.0.33"), "Android renames the VPN interface"
+    assert not parse.has_address(text, "100.64.0.3"), "a prefix of the address is not the address"
+    assert not parse.has_address(text.split("tun0:")[0], "100.64.0.33")

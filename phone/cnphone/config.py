@@ -14,7 +14,6 @@ CONFIG_DIR = pathlib.Path(_env("CN_PHONE_CONFIG", str(HOME / ".config/cn-phone")
 
 HOST_LABEL = _env("CN_PHONE_HOST", "oneplus-7t")
 TAILNET_IP = _env("CN_PHONE_TAILNET_IP", "100.64.0.33")
-TAILNET_IFACE = _env("CN_PHONE_TAILNET_IFACE", "tun0")
 VPS_TAILNET_IP = _env("CN_PHONE_VPS_IP", "100.64.0.1")
 EXPORTER_PORT = int(_env("CN_PHONE_EXPORTER_PORT", "9108"))
 

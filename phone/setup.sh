@@ -6,6 +6,7 @@
 #   phone/setup.sh --enable tunnel,exporter     enable services (watchdog | exporter | tunnel)
 #   phone/setup.sh --disable watchdog           disable services
 #   phone/setup.sh --mode enforce               let the watchdog repair (default: observe)
+#   phone/setup.sh --restart                    restart the enabled services (after a git pull)
 #
 # What it installs:
 #   * Termux packages it needs and that are missing (it never upgrades the rest)
@@ -25,12 +26,13 @@ STATE="$HOME/.local/state/cn-phone"
 SERVICES="cn-phone-watchdog cn-phone-exporter cn-phone-tunnel"
 PACKAGES="python termux-api termux-services android-tools nmap openssh curl"
 
-ENABLE="" DISABLE="" MODE=""
+ENABLE="" DISABLE="" MODE="" RESTART=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --enable) ENABLE="${2//,/ }"; shift 2 ;;
     --disable) DISABLE="${2//,/ }"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
+    --restart) RESTART=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -101,6 +103,13 @@ for s in $ENABLE; do
   if wait_supervised "$s"; then sv up "$s" >/dev/null 2>&1 || true; log "$s enabled"
   else log "$s enabled; it starts when the service daemon runs (open Termux, or after a reboot)"; fi
 done
+
+if [ "$RESTART" = 1 ]; then
+  for s in $SERVICES; do
+    [ -f "$SVDIR/$s/down" ] && continue
+    sv restart "$s" >/dev/null 2>&1 || true; log "$s restarted"
+  done
+fi
 
 # 5. report ---------------------------------------------------------------------------
 log "mode: $(cat "$CONF/mode")"

@@ -202,7 +202,7 @@ def build(snap, watchdog, now):
         reg.add("phone_watchdog_enforcing", watchdog.get("mode") == "enforce")
         reg.add("phone_watchdog_loki_spool_lines", watchdog.get("spool"))
         reg.add("phone_internet_up", last.get("internet_up"))
-        reg.add("phone_tailnet_vpn_up", last.get("tun0_up"))
+        reg.add("phone_tailnet_vpn_up", last.get("vpn_up"))
         reg.add("phone_tailnet_ping_success", last.get("ping_ok"))
         if last.get("ping_ok") and last.get("ping_ms") is not None:
             reg.add("phone_tailnet_ping_seconds", round(last["ping_ms"] / 1000.0, 4))

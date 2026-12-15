@@ -2,7 +2,7 @@
 
 from cnphone.decide import POLICY, Action, decide, due_at, new_state
 
-HEALTHY = {"tun0_up": True, "vnc_ok": True, "vnc_accessibility": True, "smsgate_ok": True, "adb_armed": True}
+HEALTHY = {"vpn_up": True, "vnc_ok": True, "vnc_accessibility": True, "smsgate_ok": True, "adb_armed": True}
 
 
 def run(timeline, state=None):
@@ -21,7 +21,7 @@ def test_healthy_phone_does_nothing():
 
 
 def test_tailscale_ladder_timing():
-    down = {"tun0_up": False}
+    down = {"vpn_up": False}
     result = run([(t, down) for t in range(0, 1300, 60)])
     fired = [(now, a) for now, actions, _ in result for a in actions]
     assert fired == [(120, "broadcast_connect"), (300, "activity_connect"), (1200, "broadcast_connect")]
@@ -35,10 +35,10 @@ def test_tailscale_backoff_is_bounded():
 
 def test_recovery_resets_the_ladder_and_logs_it():
     state = new_state()
-    run([(0, {"tun0_up": False}), (120, {"tun0_up": False})], state)
+    run([(0, {"vpn_up": False}), (120, {"vpn_up": False})], state)
     back = run([(180, {})], state)
     assert back[0][1] == [] and back[0][2] == [("tailscale", "up")]
-    again = run([(1000, {"tun0_up": False}), (1120, {"tun0_up": False})], state)
+    again = run([(1000, {"vpn_up": False}), (1120, {"vpn_up": False})], state)
     assert again[1][1] == ["broadcast_connect"], "a new outage starts at the first rung"
 
 
@@ -98,8 +98,8 @@ def test_nothing_destructive_exists_in_the_policy():
 def test_state_survives_a_restart():
     import json
     state = new_state()
-    run([(0, {"tun0_up": False})], state)
+    run([(0, {"vpn_up": False})], state)
     state = json.loads(json.dumps(state))
-    result = run([(120, {"tun0_up": False})], state)
+    result = run([(120, {"vpn_up": False})], state)
     assert result[0][1] == ["broadcast_connect"]
     assert Action("tailscale", "broadcast_connect").target == "tailscale"

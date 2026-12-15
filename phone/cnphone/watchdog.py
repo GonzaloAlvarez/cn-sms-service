@@ -61,9 +61,8 @@ def execute(action, armed):
 def observe(last, now):
     """One round of checks. Returns (obs for decide(), `last` updated with sticky values)."""
     last = dict(last)
-    address = parse.iface_address(run(["ifconfig"], timeout=10)[1], config.TAILNET_IFACE)
-    last["tun0_up"] = address == config.TAILNET_IP
-    if last["tun0_up"]:
+    last["vpn_up"] = parse.has_address(run(["ifconfig"], timeout=10)[1], config.TAILNET_IP)
+    if last["vpn_up"]:
         result = parse.ping(run(["ping", "-c", "2", "-W", "3", config.VPS_TAILNET_IP], timeout=12)[1])
         last["ping_ok"], last["ping_ms"] = result["ok"], result["avg_ms"]
     else:
@@ -76,7 +75,7 @@ def observe(last, now):
     rc, out = run(["sv", "status", config.TUNNEL_SERVICE], timeout=10)
     last["tunnel_ok"] = rc == 0 and out.startswith("run:")
 
-    obs = {"tun0_up": last["tun0_up"], "smsgate_ok": last["smsgate_ok"], "adb_armed": last["adb_armed"],
+    obs = {"vpn_up": last["vpn_up"], "smsgate_ok": last["smsgate_ok"], "adb_armed": last["adb_armed"],
            "vnc_ok": None, "vnc_accessibility": None}
     if now - last.get("vnc_checked", 0) >= config.VNC_CHECK_INTERVAL:
         ok, seconds, _status = http_check(config.VNC_URL, timeout=20)
@@ -159,7 +158,7 @@ def main():
             record(event(started, "info", "watchdog", "mode", "now %s" % mode))
         for item in step(report, started, mode):
             record(item)
-        if report["last"].get("tun0_up"):
+        if report["last"].get("vpn_up"):
             waiting, _outcome = loki.flush()
         else:
             waiting = len(loki._lines(config.LOKI_SPOOL))

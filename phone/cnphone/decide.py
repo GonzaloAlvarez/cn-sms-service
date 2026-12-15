@@ -20,7 +20,7 @@ Event = namedtuple("Event", "target kind detail")
 # ladder: action per attempt, cycling
 # fails:  consecutive failed checks before the target counts as down
 POLICY = {
-    # Down means the VPN interface is gone. A failed ping alone can be the VPS.
+    # Down means no interface holds the tailnet address. A failed ping alone can be the VPS.
     "tailscale": {"at": (120, 300), "retry": (900, 1800, 3600),
                   "ladder": ("broadcast_connect", "activity_connect"), "fails": 1, "needs_adb": False},
     "vnc": {"at": (0,), "retry": (600, 1800, 3600),
@@ -35,7 +35,7 @@ POLICY = {
 
 # observation key -> target. A value of None means "not checked this round".
 HEALTH_KEYS = {
-    "tailscale": "tun0_up",
+    "tailscale": "vpn_up",
     "vnc": "vnc_ok",
     "vnc_input": "vnc_accessibility",
     "smsgate": "smsgate_ok",

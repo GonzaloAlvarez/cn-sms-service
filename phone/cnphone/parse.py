@@ -150,6 +150,15 @@ def iface_address(ifconfig_text, iface="tun0"):
     return m.group(1) if m else None
 
 
+def has_address(ifconfig_text, address):
+    """True when any interface in `ifconfig` output holds this IPv4 address.
+
+    The tailnet is recognised by its address, never by interface name: Android
+    names the VPN interface afresh on every start (tun0, then tun1, ...).
+    """
+    return re.search(r"inet %s(\s|$)" % re.escape(address), ifconfig_text, re.M) is not None
+
+
 def telephony(text):
     """One dict per SIM slot from the mServiceState / mSignalStrength lines."""
     slots = []
