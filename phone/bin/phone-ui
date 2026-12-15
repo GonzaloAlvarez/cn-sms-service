@@ -4,7 +4,7 @@
   phone-ui dump              what is on screen: tap position, state, text (from uiautomator)
   phone-ui tap TEXT          tap the first element whose text or description contains TEXT
   phone-ui tap X Y           tap a position
-  phone-ui wake              wake the screen and swipe the lock screen away
+  phone-ui wake              wake the screen and dismiss the (PIN-less) lock screen
   phone-ui key NAME          send a key: HOME, BACK, ENTER, ...
   phone-ui focus             the window that has focus
   phone-ui shot FILE.png     save a screenshot
@@ -16,21 +16,29 @@ slow link than a screenshot, and its positions are exact.
 import os
 import re
 import sys
+import time
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from cnphone.run import adb_shell, run  # noqa: E402
 
-DUMP = "/sdcard/cn-phone-ui.xml"
-
 
 def nodes():
-    rc, out = adb_shell("uiautomator dump %s >/dev/null 2>&1; cat %s" % (DUMP, DUMP), timeout=40)
-    start = out.find("<?xml")
-    if rc != 0 or start < 0:
-        sys.exit("could not read the screen (is adb armed, is the screen on?)")
+    # Dumped to the terminal and read from stdout: no file on the phone, and the
+    # same call works whether or not shared storage is mounted. uiautomator
+    # refuses while the screen is still animating ("could not get idle state"),
+    # so try a few times.
+    out = ""
+    for _ in range(4):
+        rc, out = run(["phone-adb", "exec-out", "uiautomator", "dump", "/dev/tty"], timeout=40)
+        if "<?xml" in out and "</hierarchy>" in out:
+            break
+        time.sleep(1.5)
+    else:
+        sys.exit("could not read the screen: %s" % (out.strip()[:120] or "is adb armed, is the screen on?"))
+    out = out[out.find("<?xml"):out.find("</hierarchy>") + len("</hierarchy>")]
     found = []
-    for node in ET.fromstring(out[start:]).iter("node"):
+    for node in ET.fromstring(out).iter("node"):
         m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
         if not m:
             continue
@@ -78,10 +86,8 @@ def main(argv):
                 return tap(n["x"], n["y"])
         sys.exit("nothing on screen contains %r" % wanted)
     elif cmd == "wake":
-        adb_shell("input keyevent KEYCODE_WAKEUP")
-        rc, out = adb_shell("dumpsys window | grep -c 'isKeyguardShowing=true'")
-        if out.strip() not in ("", "0"):
-            adb_shell("input swipe 540 1900 540 600 250")
+        # the lock screen has no PIN on this phone: dismiss it instead of guessing a swipe
+        adb_shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     elif cmd == "key" and args:
         return adb_shell("input keyevent KEYCODE_%s" % args[0].upper())[0]
     elif cmd == "focus":
