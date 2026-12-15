@@ -65,7 +65,7 @@ It never toggles Wi-Fi, force-stops an app or reboots: Wi-Fi is the only data pa
 |---|---|
 | Always-on VPN = Tailscale (Settings → VPN → Tailscale ⓘ), "Block connections" off | Android restarts the VPN after an update of the app and at boot |
 | Battery optimisation exemption for Termux, Termux:API, Termux:Boot, droidVNC-NG (`dumpsys deviceidle whitelist +<package>`) | Android's own Doze leaves them alone |
-| droidVNC-NG: App info → Battery usage → **Allow background activity** and **Allow auto launch** (OxygenOS's own switches, UI only) | OxygenOS freezes a background app about 30 s after the screen turns off; a frozen droidVNC-NG accepts connections and never answers, which is what "VNC does not connect" looked like |
+| App info → Battery usage → **Allow background activity** and **Allow auto launch** (OxygenOS's own switches, UI only) for droidVNC-NG, Termux, Termux:Boot, SMSGate and Tailscale | OxygenOS freezes a background app about 30 s after the screen turns off (a frozen droidVNC-NG accepts connections and never answers, which is what "VNC does not connect" looked like), and it does not start an app at boot without auto launch. On 2026-12-16 droidVNC-NG had neither, Termux:Boot had neither and Termux had no auto launch; SMSGate and Tailscale already had both |
 | `device_config put activity_manager max_phantom_processes 2147483647` (with sync disabled) | Android 12 kills Termux's child processes otherwise |
 | droidVNC-NG: Start on Boot on; Intent API access key = the content of `~/.config/cn-phone/vnc-access-key` | VNC returns after a reboot and can be restarted without a tap |
 | Termux:Boot and Termux:API installed from F-Droid, same source as Termux | boot start; battery and Wi-Fi readings without adb |
@@ -128,7 +128,7 @@ Android itself cannot be tested off the device. What was exercised on the real p
 | 2026-12-16 | droidVNC-NG with the screen off, before and after "Allow background activity" | before: frozen 30 s after screen-off (`freezer:/frozen`), requests queue unanswered; after: still serving after 4 minutes of screen-off |
 | 2026-12-15 | adb from klaus through an ssh forward (the path scrcpy uses) | accepted after the one-time dialog; the scrcpy window itself was not looked at |
 
-Not yet verified: a reboot (Termux:Boot, Always-on VPN and droidVNC-NG's start on boot), an update of Tailscale with Always-on VPN set, and the watchdog in `enforce` mode.
+Not yet verified: a reboot (Termux:Boot, Always-on VPN and droidVNC-NG's start on boot; the OxygenOS auto-launch switches they need are set), an update of Tailscale with Always-on VPN set, and the watchdog in `enforce` mode.
 
 ## Deliberate deviations from the homelab conventions
 
