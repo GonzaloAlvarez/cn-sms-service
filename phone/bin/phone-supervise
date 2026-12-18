@@ -1,0 +1,264 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# phone-supervise — keep runit's supervision tree alive and attached to the Termux app.
+#
+#   phone-supervise [ensure]   start the tree if it is gone and clear away what a dead one
+#                              left behind. Run by Termux:Boot, by the 15-minute job and by
+#                              `request`; from a terminal or an ssh session it calls `request`
+#   phone-supervise status     one line per check; exit 0 only when runsvdir runs, every
+#                              service has its runsv and nothing is left without a parent
+#   phone-supervise request    ask the Termux app to run `ensure` as one of its own tasks
+#
+# runit restarts a service that dies; nothing restarts runit. OxygenOS's cleaner
+# (Athena, every night at 02:10) kills Termux child processes whose parent is
+# gone, the ones re-parented to init: first the runsvdir that termux-services
+# daemonises, a night later the runsv processes it left behind. The services
+# keep running after that, unsupervised, and each one that dies stays dead: on
+# 2026-12-18 the tunnel did, and sshd would have been next.
+#
+# So `ensure` starts runsvdir in the foreground and stays its parent, and it is
+# itself a task of the Termux app: nothing in the tree is re-parented to init.
+# Once the new runsvdir runs it stops what an earlier tree left without a parent
+# (runsv, services, loggers), because a new runsv cannot take a lock an old one
+# holds and a new sshd cannot bind a port an old one has. sshd sessions are not
+# touched: only the listener is replaced.
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export SVDIR="${SVDIR:-$PREFIX/var/service}"
+export LOGDIR="${LOGDIR:-$PREFIX/var/log}"         # termux-services' svlogger needs it; only login shells set it
+STATE="${CN_PHONE_STATE:-$HOME/.local/state/cn-phone}"
+PIDFILE="$PREFIX/var/run/service-daemon.pid"       # the file termux-services' own service-daemon looks at
+LOG="$STATE/supervise.log"
+SSHD_WAIT="${CN_PHONE_SSHD_WAIT:-40}"
+
+say() {
+  mkdir -p "$STATE"
+  if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 200000 ]; then
+    tail -n 400 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+  fi
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG"
+  if [ -t 1 ]; then printf '%s\n' "$*"; fi
+}
+
+# The watchdog's event format, so the Events panel and Loki show what happened
+# here too. $3 must not contain quotes or backslashes.
+event() {
+  line=$(printf '{"detail": "%s", "event": "%s", "level": "%s", "target": "supervisor", "ts": %s}' \
+    "$3" "$2" "$1" "$(date +%s)")
+  printf '%s\n' "$line" >> "$STATE/events.log"
+  printf '%s\n' "$line" >> "$STATE/loki.spool"
+}
+
+# State and parent of a pid from /proc/<pid>/stat ("pid (comm) S ppid ..."; comm may
+# hold spaces and parentheses). False for a pid that is gone or only a zombie.
+pstat() {
+  P_STATE="" P_PARENT=""
+  { read -r line < "/proc/$1/stat"; } 2> /dev/null || return 1
+  line=${line##*) }
+  P_STATE=${line%% *}
+  line=${line#* }
+  P_PARENT=${line%% *}
+  [ "$P_STATE" != Z ] && [ "$P_STATE" != X ]
+}
+
+ppid_of() { if pstat "$1"; then echo "$P_PARENT"; fi; }
+
+# `test -O` below is not POSIX; Termux's sh is dash, which has it.
+# shellcheck disable=SC3067
+named() {   # pids of our live processes called $1
+  for d in /proc/[0-9]*; do
+    [ -O "$d" ] || continue
+    { read -r comm < "$d/comm"; } 2> /dev/null || continue
+    if [ "$comm" = "$1" ] && pstat "${d#/proc/}"; then echo "${d#/proc/}"; fi
+  done
+}
+
+# The runsvdir that counts: the one whose runsv processes hold the services (a
+# logger's grandparent), else one that still has a parent of its own, else any.
+# termux-services starts a daemonised one from a login shell whenever its pidfile
+# does not name a live runsvdir, and two login shells at once start two; the
+# runsv processes of the extra ones cannot take a lock and leave again.
+runsvdir_pid() {
+  all=$(named runsvdir)
+  [ -n "$all" ] || return 0
+  for l in $(named svlogd); do
+    pstat "$l" || continue
+    pstat "$P_PARENT" || continue
+    for p in $all; do if [ "$p" = "$P_PARENT" ]; then echo "$p"; return; fi; done
+  done
+  for p in $all; do if pstat "$p" && [ "$P_PARENT" != 1 ]; then echo "$p"; return; fi; done
+  echo "$all" | head -n 1
+}
+
+extra_runsvdirs() {   # <pid to keep>: the daemonised ones beside it
+  for p in $(named runsvdir); do
+    if [ "$p" != "$1" ] && pstat "$p" && [ "$P_PARENT" = 1 ]; then echo "$p"; fi
+  done
+}
+
+# "pid kind" for every live process of the tree whose parent is init: a runsv
+# without runsvdir, or a service or logger without its runsv.
+# shellcheck disable=SC3067
+orphans() {
+  for d in /proc/[0-9]*; do
+    [ -O "$d" ] || continue
+    pid=${d#/proc/}
+    pstat "$pid" || continue
+    [ "$P_PARENT" = 1 ] || continue
+    { read -r comm < "$d/comm"; } 2> /dev/null || continue
+    cmd=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)
+    case "$comm" in
+      runsv) echo "$pid runsv" ;;
+      svlogd) case "$cmd" in *"$LOGDIR/sv/"*) echo "$pid svlogd" ;; esac ;;
+      sshd) case "$cmd" in *" -D"*) echo "$pid sshd" ;; esac ;;
+      ssh) case "$cmd" in *phonetunnel@*) echo "$pid cn-phone-tunnel" ;; esac ;;
+      python*) case "$cmd" in
+        *cnphone.watchdog*) echo "$pid cn-phone-watchdog" ;;
+        *cnphone.exporter*) echo "$pid cn-phone-exporter" ;;
+      esac ;;
+    esac
+  done
+}
+
+stop_pids() {   # <seconds> <pid>...: TERM, then KILL whatever is still there after <seconds>
+  limit=$(($1 * 2)); shift
+  kill -TERM "$@" 2>/dev/null
+  n=0
+  while [ "$n" -lt "$limit" ]; do
+    alive=""
+    for p in "$@"; do if pstat "$p"; then alive="$alive $p"; fi; done
+    [ -n "$alive" ] || return 0
+    sleep 0.5; n=$((n + 1))
+  done
+  # shellcheck disable=SC2086
+  kill -KILL $alive 2>/dev/null
+}
+
+reap() {
+  found=$(orphans)
+  [ -n "$found" ] || return 0
+  summary=$(printf '%s\n' "$found" | awk '{printf "%s%s(%s)", sep, $2, $1; sep=" "}')
+  say "stopping what was left without a parent: $summary"
+  # A runsv first: on TERM it stops its own service and logger.
+  old=$(printf '%s\n' "$found" | awk '$2 == "runsv" {print $1}')
+  # shellcheck disable=SC2086
+  if [ -n "$old" ]; then stop_pids 15 $old; fi
+  rest=$(orphans | awk '$2 != "runsv" {print $1}')
+  # shellcheck disable=SC2086
+  if [ -n "$rest" ]; then stop_pids 8 $rest; fi
+  event warn reaped "stopped what was left without a parent: $summary"
+}
+
+sshd_settled() {   # the supervised sshd has been up for three seconds: it holds its port
+  out=$(sv status sshd 2>/dev/null) || return 1
+  secs=$(printf '%s' "$out" | sed -n 's/^run: [^:]*: (pid [0-9]*) \([0-9]*\)s.*/\1/p')
+  [ -n "$secs" ] && [ "$secs" -ge 3 ]
+}
+
+takeover() {
+  say "runsvdir is not running: starting the supervision tree"
+  # A task of the Termux app that never ends must not write to the app's output buffer.
+  exec < /dev/null >> "$LOG" 2>&1
+  runsvdir "$SVDIR" 9>&- &
+  child=$!
+  sleep 1
+  if ! kill -0 "$child" 2> /dev/null; then
+    say "runsvdir did not start"
+    event warn failed "runsvdir did not start"
+    exit 1
+  fi
+  echo "$child" > "$PIDFILE"
+  # Only now: what the old tree left behind kept serving until the new one existed.
+  # A new runsv waits for the lock of an old one, a new sshd for the port.
+  reap
+  if [ -d "$SVDIR/sshd" ] && [ ! -e "$SVDIR/sshd/down" ]; then
+    n=0
+    until sshd_settled; do
+      n=$((n + 1))
+      if [ "$n" -ge "$SSHD_WAIT" ]; then
+        say "sshd did not settle under runit in ${SSHD_WAIT}s: starting a plain sshd so that a door exists"
+        event warn sshd-fallback "sshd did not settle under runit, started a plain sshd"
+        sshd || true
+        break
+      fi
+      sleep 1
+    done
+  fi
+  say "supervision tree started (runsvdir pid $child)"
+  event info started "supervision tree started, runsvdir pid $child"
+  flock -u 9 2> /dev/null
+  exec 9>&-
+  wait "$child"
+  rc=$?
+  say "runsvdir exited ($rc)"
+  exit "$rc"
+}
+
+status() {
+  rc=0
+  pid=$(runsvdir_pid)
+  if [ -n "$pid" ]; then
+    echo "runsvdir: pid $pid, parent $(ppid_of "$pid")"
+    for p in $(extra_runsvdirs "$pid"); do echo "extra runsvdir: pid $p (the next ensure stops it)"; done
+  else
+    echo "runsvdir: not running"; rc=1
+  fi
+  for d in "$SVDIR"/*/; do
+    [ -d "$d" ] || continue
+    s=$(basename "$d")
+    out=$(sv status "$s" 2>&1 | cut -d';' -f1)
+    case "$out" in run:*|down:*|finish:*) ;; *) rc=1 ;; esac
+    echo "$out"
+  done
+  found=$(orphans)
+  if [ -n "$found" ]; then
+    printf '%s\n' "$found" | awk '{print "without a parent: " $2 " (pid " $1 ")"}'
+    rc=1
+  fi
+  return "$rc"
+}
+
+request() {
+  self=$(readlink -f "$0")
+  timeout 20 am startservice --user 0 -n com.termux/com.termux.app.TermuxService \
+    -a com.termux.service_execute -d "file://$self" \
+    --esa com.termux.execute.arguments ensure --ez com.termux.execute.background true > /dev/null 2>&1
+}
+
+ensure() {
+  mkdir -p "$STATE" "$PREFIX/var/run"
+  exec 9> "$STATE/supervise.lock"
+  if command -v flock > /dev/null 2>&1; then flock -n 9 || exit 0; fi   # another ensure is at work
+  pid=$(runsvdir_pid)
+  if [ -n "$pid" ]; then
+    echo "$pid" > "$PIDFILE"      # termux-services' own start then sees a live runsvdir and does nothing
+    extra=$(extra_runsvdirs "$pid" | tr '\n' ' ')
+    if [ -n "$extra" ]; then
+      say "stopping the extra runsvdir beside the tree: $extra"
+      # shellcheck disable=SC2086
+      kill -TERM $extra 2> /dev/null    # on TERM a runsvdir leaves at once and touches no runsv
+    fi
+    reap
+    exit 0
+  fi
+  if [ -t 0 ] || [ -n "${SSH_CONNECTION:-}" ]; then
+    # Started here, the tree would hang off this terminal or ssh session.
+    flock -u 9 2>/dev/null
+    exec 9>&-
+    echo "asking the Termux app to start the supervision tree"
+    request || { echo "the Termux app did not take the request" >&2; exit 1; }
+    n=0
+    while [ "$n" -lt 45 ]; do
+      sleep 2; n=$((n + 1))
+      if status > /dev/null 2>&1; then echo "supervision tree is up"; exit 0; fi
+    done
+    echo "supervision tree is not healthy yet: phone-supervise status" >&2
+    exit 1
+  fi
+  takeover
+}
+
+case "${1:-ensure}" in
+  ensure) ensure ;;
+  status) status ;;
+  request) request ;;
+  *) echo "usage: phone-supervise [ensure|status|request]" >&2; exit 2 ;;
+esac

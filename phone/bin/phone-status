@@ -7,6 +7,11 @@ echo "== services"
 for s in sshd cn-phone-watchdog cn-phone-exporter cn-phone-tunnel; do
   printf '  %-20s %s\n' "$s" "$(sv status "$s" 2>&1 | cut -d';' -f1)"
 done
+if phone-supervise status >/dev/null 2>&1; then
+  printf '  %-20s %s\n' supervision "ok ($(phone-supervise status | head -1))"
+else
+  printf '  %-20s %s\n' supervision "NOT HEALTHY: phone-supervise status; phone-supervise ensure restores it"
+fi
 echo "== watchdog (mode: $(cat "$HOME/.config/cn-phone/mode" 2>/dev/null || echo observe))"
 if [ -f "$STATE/metrics.prom" ]; then
   grep -E '^phone_(service_up|tailnet_vpn_up|tailnet_ping_success|internet_up|battery_level_percent|battery_plugged|tailscale_always_on|watchdog_target_down_seconds|exporter_adb_data)' "$STATE/metrics.prom" | sed 's/^/  /'

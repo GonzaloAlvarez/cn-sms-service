@@ -32,6 +32,7 @@ VNC_CHECK_INTERVAL = int(_env("CN_PHONE_VNC_INTERVAL", "120"))
 WATCHDOG_INTERVAL = int(_env("CN_PHONE_WATCHDOG_INTERVAL", "60"))
 EXPORTER_INTERVAL = int(_env("CN_PHONE_EXPORTER_INTERVAL", "30"))
 TUNNEL_SERVICE = _env("CN_PHONE_TUNNEL_SERVICE", "cn-phone-tunnel")
+SUPERVISE = _env("CN_PHONE_SUPERVISE", "phone-supervise")
 
 APPS = {
     "tailscale": "com.tailscale.ipn",

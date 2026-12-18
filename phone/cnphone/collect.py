@@ -206,7 +206,8 @@ def build(snap, watchdog, now):
         if last.get("ping_ok") and last.get("ping_ms") is not None:
             reg.add("phone_tailnet_ping_seconds", round(last["ping_ms"] / 1000.0, 4))
         for service, key in (("sshd", "sshd_ok"), ("smsgate", "smsgate_ok"), ("vnc", "vnc_ok"),
-                             ("vnc_input", "vnc_accessibility"), ("adb", "adb_armed"), ("tunnel", "tunnel_ok")):
+                             ("vnc_input", "vnc_accessibility"), ("adb", "adb_armed"), ("tunnel", "tunnel_ok"),
+                             ("supervisor", "supervisor_ok")):
             reg.add("phone_service_up", last.get(key), service=service)
         if last.get("vnc_ok") and last.get("vnc_seconds") is not None:
             reg.add("phone_vnc_http_seconds", round(last["vnc_seconds"], 4))

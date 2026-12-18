@@ -7,7 +7,8 @@ Why it exists: on 2026-10-08 a Play Store update of Tailscale stopped the app, n
 ## Health checks
 
 ```sh
-phone-status                         # on the phone: services, last watchdog results, last events
+phone-status                         # on the phone: services, supervision, last watchdog results, last events
+phone-supervise status               # runsvdir, a runsv per service, nothing left without a parent; exit 0 = healthy
 sv status cn-phone-watchdog cn-phone-exporter cn-phone-tunnel sshd      # with SVDIR=$PREFIX/var/service
 curl -s http://100.64.0.33:9108/healthz                                  # exporter, from the tailnet
 ```
@@ -18,6 +19,7 @@ curl -s http://100.64.0.33:9108/healthz                                  # expor
 | Alerts | group `cn-phone` in `cn-root-docker/tailnet/prometheus/alerts.yml` |
 | Watchdog events | Loki `{stack="cn-phone"}`; on the phone `~/.local/state/cn-phone/events.log` |
 | Service logs | `$PREFIX/var/log/sv/<service>/current` |
+| Supervision log | `~/.local/state/cn-phone/supervise.log` (every start of the tree and what it stopped first) |
 
 ## Ways in
 
@@ -41,9 +43,22 @@ The second door is `cn-phone-tunnel`: an outbound `ssh -N -R 127.0.0.1:28022:127
 | `cn-phone-exporter` | Prometheus metrics on `100.64.0.33:9108` (tailnet address only) |
 | `cn-phone-tunnel` | the second door |
 
-Termux:Boot runs `~/.termux/boot/00-services` after a reboot (wake lock, then the services). Opening Termux starts them as well.
+Helpers on PATH: `phone-status`, `phone-supervise`, `phone-adb` (adb to the phone's own adbd on `127.0.0.1:5555`), `phone-adb-rearm`, `phone-vnc status|start|stop|restart`, `phone-ui` (wake, tap, key, screenshot).
 
-Helpers on PATH: `phone-status`, `phone-adb` (adb to the phone's own adbd on `127.0.0.1:5555`), `phone-adb-rearm`, `phone-vnc status|start|stop|restart`, `phone-ui` (wake, tap, key, screenshot).
+### Supervision
+
+runit restarts a service that dies; nothing restarts runit. OxygenOS's process cleaner (Athena, `com.oplus.athena`) runs every night at 02:10 phone time, and besides cached apps it kills Termux child processes whose parent is gone (`o-kill(71)` in `logcat -b events`). termux-services starts `runsvdir` as a daemon, so it is the first to go; the `runsv` processes it leaves behind follow one night later. The services survive both nights and look healthy, but the next one that dies stays dead. That is how the tunnel stayed down on 2026-12-18, with sshd, the exporter and the watchdog one cleaner run away from the same end.
+
+`phone-supervise` therefore starts `runsvdir` in the foreground and stays its parent, and it is itself a task of the Termux app, so nothing in the tree is re-parented to init. Once the new `runsvdir` runs it stops what an old tree left without a parent (a new `runsv` cannot take the lock of an old one, a new sshd cannot bind the port of an old one); ssh sessions are not touched, only the listener is replaced. If sshd has not settled under runit after 40 seconds it starts a plain `sshd`, so that a door exists.
+
+| Runs `phone-supervise ensure` | When |
+|---|---|
+| Termux:Boot, `~/.termux/boot/00-services` (after the wake lock; falls back to termux-services' own start) | after a reboot |
+| Android's JobScheduler, job 9108 of Termux:API (`termux-job-scheduler -p` lists it) | every 15 minutes, in any watchdog mode, even when every Termux process but the app is gone |
+| the watchdog (`phone-supervise request`) | at the second failed check, in `enforce` mode |
+| `setup.sh` | on every run that finds the tree unhealthy |
+
+From a terminal or an ssh session `phone-supervise ensure` hands over to the Termux app (`request`) instead of starting the tree itself, where it would hang off that session. Opening Termux still runs termux-services' own start; it does nothing while the tree is up, because `phone-supervise` keeps `$PREFIX/var/run/service-daemon.pid` current.
 
 ### The watchdog
 
@@ -56,6 +71,7 @@ Mode is in `~/.config/cn-phone/mode`: `observe` (default: it logs what it would 
 | VNC input | its accessibility service is switched off | switch it on again (adb only) |
 | SMSGate | three failed `/health` checks | launch the app (adb only) |
 | adb | not armed | `phone-adb-rearm` every 5 minutes |
+| Supervision | `phone-supervise status` fails at two checks in a row | `phone-supervise request`, then again after 5, 15, 30, 60 min |
 
 It never toggles Wi-Fi, force-stops an app or reboots: Wi-Fi is the only data path, a force-stopped app loses its accessibility service, and a failed reboot needs a person. When the ladder is exhausted the alert on the VPS is the next step. A failed ping to the VPS alone triggers nothing; it can be the VPS.
 
@@ -82,7 +98,7 @@ pkg install git && git clone https://github.com/GonzaloAlvarez/cn-sms-service ~/
 git -C ~/cn-sms-service pull && ~/cn-sms-service/phone/setup.sh --restart
 ```
 
-`setup.sh` is idempotent. It generates the tunnel key on the phone (`~/.config/cn-phone/tunnel_key`, never leaves it); the public half goes into `cn-root-docker/phone-tunnel/sshd/authorized_keys`, then `sudo phone-tunnel/sshd/install.sh` on the VPS.
+`setup.sh` is idempotent. When the supervision tree is not healthy it has the Termux app start it, and it schedules the 15-minute job if that is missing, so the update command above is also the recovery after the tree was lost. It generates the tunnel key on the phone (`~/.config/cn-phone/tunnel_key`, never leaves it); the public half goes into `cn-root-docker/phone-tunnel/sshd/authorized_keys`, then `sudo phone-tunnel/sshd/install.sh` on the VPS.
 
 Changes on the VPS side (`cn-root-docker`): the `phonetunnel` sshd account, `tailnet-peer-exporter`, Prometheus jobs `phone` and `tailnet-peers`, the alert group, two ACL rules (`tag:infra → oneplus7t:9108`, `oneplus7t → tag:infra:3100`) and `phone.json`, which `phone/grafana/build-dashboard.py` generates.
 
@@ -100,9 +116,11 @@ The session drops when the VPN comes up; reconnect over the tailnet. If the broa
 
 **adb is not armed** (after every reboot). In VNC: Settings → System settings → Developer options → Wireless debugging: on. The watchdog re-arms adb within five minutes; by hand `phone-adb-rearm`. Pairing is not needed again.
 
-**sshd is gone.** It is supervised, so this means the service daemon is not running: open Termux on the phone (VNC), which starts it.
+**Supervision is lost** (alert `PhoneSupervisionLost`, `phone_service_up{service="supervisor"}` 0). `phone-supervise status` names what is missing; `phone-supervise ensure` restores it and `~/.local/state/cn-phone/supervise.log` says what it did. The job does the same within 15 minutes, so the alert means that did not work: `termux-job-scheduler -p` must list job 9108 (`setup.sh` schedules it), and `logcat -d -b events | grep o-kill` shows what the cleaner killed last night.
 
-**The tunnel does not come up.** `tail $PREFIX/var/log/sv/cn-phone-tunnel/current`. A refused key means the VPS side changed: `sudo phone-tunnel/sshd/install.sh --check` there.
+**sshd is gone.** It is supervised, so the supervision tree is gone and sshd died after it. Open Termux on the phone (VNC), which starts termux-services' own daemon, then run `phone-supervise ensure` over ssh.
+
+**The tunnel does not come up.** `sv status cn-phone-tunnel` first: `runsv not running` is lost supervision (above), not the tunnel. Otherwise `tail $PREFIX/var/log/sv/cn-phone-tunnel/current`. A refused key means the VPS side changed: `sudo phone-tunnel/sshd/install.sh --check` there.
 
 ## Termux upgrades
 
@@ -112,7 +130,8 @@ Termux is a rolling distribution: a package installed long after the last full u
 
 ```sh
 .venv/bin/pytest phone/tests        # parsers against captured outputs, the ladder as a table, exporter, Loki spool
-phone/test                          # smoke test in termux/termux-docker with Android replaced by fakes (needs Docker)
+phone/test                          # smoke test in termux/termux-docker with Android replaced by fakes (needs Docker);
+                                    # it also kills the supervision tree the way the cleaner does and has phone-supervise restore it
 ```
 
 Android itself cannot be tested off the device. What was exercised on the real phone is listed below.
@@ -132,7 +151,7 @@ Not yet verified: a reboot (Termux:Boot, Always-on VPN and droidVNC-NG's start o
 
 ## Deliberate deviations from the homelab conventions
 
-- No Compose stack, sidecar, Consul registration or `resiliency.yml`: it is an unrooted phone. runit under Termux and Termux:Boot stand in for them.
+- No Compose stack, sidecar, Consul registration or `resiliency.yml`: it is an unrooted phone. runit under Termux, `phone-supervise` with its Android job, and Termux:Boot stand in for them.
 - The phone is an untagged operator device, not `tag:svc`, so its monitoring needs its own two ACL rules.
 - No backup: nothing here is state except the tunnel key and the VNC access key, both regenerable (`setup.sh`, the app's panel).
 - No secrets in Kauket: the two keys are generated on the phone and stay there.
@@ -144,3 +163,5 @@ Not yet verified: a reboot (Termux:Boot, Always-on VPN and droidVNC-NG's start o
 - `phone-ui dump` (uiautomator) fails on this phone with "could not get idle state"; use `phone-ui shot`.
 - OxygenOS's "Allow background activity" and "Allow auto launch" exist only in its settings UI; they cannot be read or set through adb, so after an app reinstall they have to be set again by hand (screenshots and taps).
 - adbd listens on port 5555 on the phone's Wi-Fi as well as on loopback. It accepts authorised keys only.
+- The adb server in Termux is a daemon, so the cleaner kills it every night at 02:10. The next `phone-adb` call starts it again; nothing needs it in between.
+- What the cleaner picks is inferred from the kills of 2026-12-18 (every process it killed had init as its parent, every survivor had not). The job and the alert do not depend on that being the whole rule.

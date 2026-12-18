@@ -2,5 +2,9 @@
 # Run by Termux:Boot after the phone starts: hold the wake lock so Android does
 # not suspend Termux, then start the runit services (sshd on 8022 and the
 # cn-phone services that are enabled).
+#
+# phone-supervise stays in the foreground as the parent of runsvdir, so the tree
+# hangs off the Termux app (its header says why that matters). If it cannot
+# start at all, termux-services' own daemonised start is the fallback.
 termux-wake-lock
-. /data/data/com.termux/files/usr/etc/profile.d/start-services.sh
+/data/data/com.termux/files/usr/bin/phone-supervise ensure || . /data/data/com.termux/files/usr/etc/profile.d/start-services.sh

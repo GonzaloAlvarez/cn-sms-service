@@ -2,7 +2,8 @@
 
 from cnphone.decide import POLICY, Action, decide, due_at, new_state
 
-HEALTHY = {"vpn_up": True, "vnc_ok": True, "vnc_accessibility": True, "smsgate_ok": True, "adb_armed": True}
+HEALTHY = {"vpn_up": True, "vnc_ok": True, "vnc_accessibility": True, "smsgate_ok": True, "adb_armed": True,
+           "supervisor_ok": True}
 
 
 def run(timeline, state=None):
@@ -87,10 +88,23 @@ def test_adb_rearm_every_five_minutes():
     assert fired == [60, 360, 660, 960]
 
 
+def test_lost_supervision_is_repaired_at_the_second_check_then_with_backoff():
+    result = run([(t, {"supervisor_ok": False}) for t in range(0, 1500, 60)])
+    fired = [now for now, actions, _ in result if "supervise" in actions]
+    assert fired == [60, 360, 1260], "one missed check is a runsv being replaced, not a lost tree"
+    assert result[1][2] == [("supervisor", "down")]
+    assert POLICY["supervisor"]["needs_adb"] is False, "adb is one of the things that dies with the tree"
+
+
+def test_one_failed_supervision_check_is_ignored():
+    result = run([(0, {"supervisor_ok": False}), (60, {}), (120, {"supervisor_ok": False}), (180, {})])
+    assert all(actions == [] and events == [] for _, actions, events in result)
+
+
 def test_nothing_destructive_exists_in_the_policy():
     names = {a for p in POLICY.values() for a in p["ladder"]}
     assert names == {"broadcast_connect", "activity_connect", "vnc_start",
-                     "vnc_enable_accessibility", "smsgate_start", "adb_rearm"}
+                     "vnc_enable_accessibility", "smsgate_start", "adb_rearm", "supervise"}
     for bad in ("wifi", "reboot", "force", "stop", "clear", "kill"):
         assert not any(bad in n for n in names)
 

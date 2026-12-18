@@ -31,6 +31,12 @@ POLICY = {
                 "ladder": ("smsgate_start",), "fails": 3, "needs_adb": True},
     "adb": {"at": (60,), "retry": (300,),
             "ladder": ("adb_rearm",), "fails": 1, "needs_adb": False},
+    # runit's own processes are gone (OxygenOS's cleaner kills them once they are
+    # re-parented to init). The services still run, so this is the only target the
+    # watchdog can lose while it works itself. Two checks: a runsv being replaced
+    # is briefly absent.
+    "supervisor": {"at": (0,), "retry": (300, 900, 1800, 3600),
+                   "ladder": ("supervise",), "fails": 2, "needs_adb": False},
 }
 
 # observation key -> target. A value of None means "not checked this round".
@@ -40,6 +46,7 @@ HEALTH_KEYS = {
     "vnc_input": "vnc_accessibility",
     "smsgate": "smsgate_ok",
     "adb": "adb_armed",
+    "supervisor": "supervisor_ok",
 }
 
 

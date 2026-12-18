@@ -1,0 +1,7 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# The watchdog rounds of the smoke test are about Tailscale: supervision is
+# healthy here unless the scenario file says "unsupervised". The real script is
+# exercised in its own section of phone/test.
+echo "phone-supervise $*" >> "$CN_PHONE_FAKE_LOG"
+[ "$1" = status ] && [ "$(cat "$CN_PHONE_SCENARIO" 2>/dev/null)" = unsupervised ] && exit 1
+exit 0

@@ -11,8 +11,10 @@
 # disabled; the watchdog runs nothing in observe mode and exactly the expected
 # command in enforce mode; no denylisted command is ever issued; the exporter
 # serves valid Prometheus text; events reach the Loki stub; a runit service
-# starts from the rendered run script.
-# What it cannot prove: anything Android does. That is the drills in README.md.
+# starts from the rendered run script; phone-supervise notices a killed supervision
+# tree, starts a new one that hangs off itself, and stops what the old one left.
+# What it cannot prove: anything Android does (who kills what, the Termux app
+# starting a task, the JobScheduler job). That is the drills in README.md.
 set -euo pipefail
 
 IMAGE="${TERMUX_DOCKER_IMAGE:-termux/termux-docker:aarch64}"
@@ -50,7 +52,7 @@ check "tunnel service pauses before restarting" 'grep -q "sleep 30" $PREFIX/var/
 check "tunnel key generated, private half 0600" 'test "$(stat -c %a $HOME/.config/cn-phone/tunnel_key)" = 600 && grep -q "client=oneplus-7t" $HOME/.config/cn-phone/tunnel_key.pub'
 check "VPS host key pinned" 'ssh-keygen -F hs.gn.al -f $HOME/.config/cn-phone/tunnel_known_hosts'
 check "default mode is observe" 'test "$(cat $HOME/.config/cn-phone/mode)" = observe'
-check "boot script installed" 'test -x $HOME/.termux/boot/00-services'
+check "boot script installed and starts the tree through phone-supervise" 'test -x $HOME/.termux/boot/00-services && grep -q "phone-supervise ensure" $HOME/.termux/boot/00-services'
 
 echo "[2] setup.sh is idempotent"
 SUM='find $PREFIX/var/service/cn-phone-* $HOME/.config/cn-phone $HOME/.termux/boot -type f ! -path "*/supervise/*" ! -path "*/log/*" | sort | xargs sha256sum | sha256sum'
@@ -105,6 +107,47 @@ check "cn-phone-watchdog is running under runit" 'export SVDIR=$PREFIX/var/servi
 check "it wrote its report" 'test -s $HOME/.local/state/cn-phone/watchdog.json'
 tx 'cd $HOME/cn-sms-service/phone && ./setup.sh --disable watchdog' >/dev/null 2>&1
 check "--disable stops it and leaves it disabled" 'export SVDIR=$PREFIX/var/service; test -f $SVDIR/cn-phone-watchdog/down && sv status cn-phone-watchdog | grep -q "^down:"'
+
+echo "[6] supervision: killed like OxygenOS's cleaner does it, restored by phone-supervise"
+# No login shells here: their profile starts termux-services' own daemonised runsvdir
+# as soon as none is running, which is the very thing under test.
+tn() {
+  docker exec --user system -e TERMUX_VERSION=docker -e "LD_PRELOAD=$P/lib/libtermux-exec-ld-preload.so" \
+    -e "PREFIX=$P" -e "HOME=/data/data/com.termux/files/home" -e "PATH=$P/bin" -e "TMPDIR=$P/tmp" \
+    "$C" "$P/bin/bash" -c "$*"
+}
+checkn() { if tn "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
+# Helpers inside the container: pids by name, the watchdog's pids, the parent of a pid.
+# Nothing reaps here (pid 1 is `sleep`), so what was killed stays as a zombie: not alive.
+SUP='export SVDIR=$PREFIX/var/service
+alive() { s=$(sed "s/.*) //" /proc/$1/stat 2>/dev/null | cut -d" " -f1); [ -n "$s" ] && [ "$s" != Z ]; }
+named() { for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = "$1" ] && alive ${d#/proc/} && echo ${d#/proc/}; done; return 0; }
+cmdlike() { for d in /proc/[0-9]*; do { tr "\\0" " " < $d/cmdline; } 2>/dev/null | grep -q "^python -m cnphone.$1" && echo ${d#/proc/}; done; return 0; }
+parent() { sed "s/.*) //" /proc/$1/stat | cut -d" " -f2; }
+comm() { cat /proc/$1/comm; }'
+# The exporter that section 4 started by hand has no runsv: here it would count as left behind.
+tn "$SUP; kill \$(cmdlike exporter) 2>/dev/null; true"
+tx 'cd $HOME/cn-sms-service/phone && ./setup.sh --enable watchdog' >/dev/null 2>&1
+sleep 6
+checkn "healthy tree: status exits 0" 'phone-supervise status'
+tn "$SUP; cmdlike watchdog > \$HOME/old.pid; kill -9 \$(named runsvdir) \$(named runsv); sleep 2"
+checkn "killed tree: the watchdog is still running, without a parent" "$SUP; test \"\$(parent \$(cat \$HOME/old.pid))\" = 1"
+checkn "killed tree: status exits 1 and names what is wrong" 'out=$(phone-supervise status); test $? = 1 && echo "$out" | grep -q "runsvdir: not running" && echo "$out" | grep -q "without a parent: cn-phone-watchdog"'
+tn 'nohup phone-supervise ensure >/dev/null 2>&1 & sleep 14'
+checkn "ensure: status exits 0 again" 'phone-supervise status'
+checkn "ensure: one runsvdir, a child of phone-supervise and not of init, named in the pidfile" "$SUP; r=\$(named runsvdir); test \"\$(echo \$r | wc -w)\" = 1 && test \"\$(cat \$PREFIX/var/run/service-daemon.pid)\" = \"\$r\" && tr '\\0' ' ' < /proc/\$(parent \$r)/cmdline | grep -q 'phone-supervise ensure'"
+check "a login shell sees it and starts no second runsvdir" "$SUP; sleep 2; test \"\$(named runsvdir | wc -l)\" = 1"
+checkn "ensure: one watchdog, a new one, under its runsv" "$SUP; w=\$(cmdlike watchdog); test \"\$(echo \$w | wc -w)\" = 1 && test \"\$w\" != \"\$(cat \$HOME/old.pid)\" && test \"\$(comm \$(parent \$w))\" = runsv && ! alive \$(cat \$HOME/old.pid)"
+checkn "ensure: logged what it did, as events the watchdog format can ship" 'grep -q "supervision tree started" $HOME/.local/state/cn-phone/supervise.log && python -c "
+import json, sys
+kinds = [json.loads(l)[\"event\"] for l in open(sys.argv[1]) if \"supervisor\" in l]
+assert \"reaped\" in kinds and \"started\" in kinds, kinds" $HOME/.local/state/cn-phone/events.log'
+checkn "an extra, daemonised runsvdir beside the tree is stopped by the next ensure" "$SUP; keep=\$(named runsvdir); (runsvdir \$SVDIR >/dev/null 2>&1 &); sleep 1; test \"\$(named runsvdir | wc -l)\" = 2 && phone-supervise ensure && sleep 1 && test \"\$(named runsvdir)\" = \"\$keep\" && test \"\$(cat \$PREFIX/var/run/service-daemon.pid)\" = \"\$keep\""
+tn "$SUP; cmdlike watchdog > \$HOME/old.pid; kill -9 \$(parent \$(cat \$HOME/old.pid)); sleep 8"
+checkn "one runsv killed: runsvdir replaced it, the old watchdog is in the way, status exits 1" 'out=$(phone-supervise status); test $? = 1 && echo "$out" | grep -q "without a parent: cn-phone-watchdog"'
+checkn "ensure on a running tree returns and clears it" "$SUP; phone-supervise ensure && sleep 3 && phone-supervise status && w=\$(cmdlike watchdog) && test \"\$(echo \$w | wc -w)\" = 1 && test \"\$(comm \$(parent \$w))\" = runsv"
+checkn "ensure on a healthy tree changes nothing" "$SUP; a=\$(named runsv; named runsvdir); phone-supervise ensure; test \"\$a\" = \"\$(named runsv; named runsvdir)\""
+checkn "the denylist still holds for the watchdog (the fake saw no destructive call)" '! grep -E "force-stop|svc wifi|reboot|pm clear" $HOME/fake.log'
 
 echo
 if [ "$FAIL" = 0 ]; then echo "ALL PASSED"; else echo "$FAIL FAILED"; exit 1; fi

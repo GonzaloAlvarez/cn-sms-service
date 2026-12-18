@@ -37,6 +37,9 @@ REPAIRS = {
     "smsgate_start": ("adb", "monkey -p %s -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
                              "sleep 3; input keyevent KEYCODE_HOME" % config.APPS["smsgate"]),
     "adb_rearm": ("local", "phone-adb-rearm"),
+    # The Termux app starts the tree as one of its own tasks; this process, which
+    # the old tree left behind, is stopped by it and comes back supervised.
+    "supervise": ("local", "%s request" % config.SUPERVISE),
 }
 
 
@@ -74,9 +77,10 @@ def observe(last, now):
     last["adb_armed"] = adb_armed()
     rc, out = run(["sv", "status", config.TUNNEL_SERVICE], timeout=10)
     last["tunnel_ok"] = rc == 0 and out.startswith("run:")
+    last["supervisor_ok"] = run([config.SUPERVISE, "status"], timeout=20)[0] == 0
 
     obs = {"vpn_up": last["vpn_up"], "smsgate_ok": last["smsgate_ok"], "adb_armed": last["adb_armed"],
-           "vnc_ok": None, "vnc_accessibility": None}
+           "supervisor_ok": last["supervisor_ok"], "vnc_ok": None, "vnc_accessibility": None}
     if now - last.get("vnc_checked", 0) >= config.VNC_CHECK_INTERVAL:
         ok, seconds, _status = http_check(config.VNC_URL, timeout=20)
         last["vnc_ok"], last["vnc_seconds"], last["vnc_checked"] = ok, seconds, now

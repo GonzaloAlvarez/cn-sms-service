@@ -10,9 +10,11 @@
 #
 # What it installs:
 #   * Termux packages it needs and that are missing (it never upgrades the rest)
-#   * helpers on PATH: phone-adb, phone-adb-rearm, phone-vnc, phone-ui, phone-status
+#   * helpers on PATH: phone-adb, phone-adb-rearm, phone-vnc, phone-ui, phone-status, phone-supervise
 #   * runit services cn-phone-watchdog, cn-phone-exporter, cn-phone-tunnel
 #   * ~/.termux/boot/00-services for Termux:Boot
+#   * the supervision tree itself when it is gone (phone-supervise), and the
+#     15-minute Android job that brings it back later
 #   * ~/.config/cn-phone: mode, the tunnel key (generated here, never leaves the
 #     phone) and the pinned host key of the VPS
 # It does not change any Android setting; those steps are in README.md.
@@ -25,6 +27,7 @@ CONF="$HOME/.config/cn-phone"
 STATE="$HOME/.local/state/cn-phone"
 SERVICES="cn-phone-watchdog cn-phone-exporter cn-phone-tunnel"
 PACKAGES="python termux-api termux-services android-tools nmap openssh curl"
+JOB_ID=9108
 
 ENABLE="" DISABLE="" MODE="" RESTART=0
 while [ $# -gt 0 ]; do
@@ -88,6 +91,37 @@ for s in $SERVICES; do
   fi
 done
 
+# 5. supervision ----------------------------------------------------------------------
+# Without runsvdir and a runsv per service nothing below can start, stop or restart
+# anything, and a service that dies stays dead. The Termux app starts the tree as one
+# of its own tasks (see bin/phone-supervise); this is also the recovery after
+# OxygenOS's cleaner has killed it.
+if ! phone-supervise status >/dev/null 2>&1; then
+  log "supervision is not healthy:"
+  phone-supervise status 2>&1 | sed 's/^/[cn-phone]   /' || true
+  if phone-supervise request; then
+    log "asked the Termux app to start it; waiting"
+    for _ in $(seq 1 45); do sleep 2; phone-supervise status >/dev/null 2>&1 && break; done
+  fi
+  if phone-supervise status >/dev/null 2>&1; then log "supervision restored"
+  else log "WARNING: supervision is still not healthy (phone-supervise status; open Termux, or reboot)"; fi
+fi
+# The same check every 15 minutes, from Android's JobScheduler through Termux:API:
+# it runs even when every Termux process but the app itself is gone.
+if command -v termux-job-scheduler >/dev/null 2>&1; then
+  if pending=$(timeout 15 termux-job-scheduler -p 2>/dev/null); then
+    case "$pending" in
+      *"$HERE/bin/phone-supervise"*) ;;
+      *) if timeout 30 termux-job-scheduler --job-id "$JOB_ID" --script "$HERE/bin/phone-supervise" \
+              --period-ms 900000 --persisted true --network none --battery-not-low false >/dev/null 2>&1
+         then log "scheduled the supervision job (every 15 minutes, job $JOB_ID)"
+         else log "WARNING: could not schedule the supervision job"; fi ;;
+    esac
+  else
+    log "WARNING: Termux:API does not answer; the supervision job is not scheduled"
+  fi
+fi
+
 wait_supervised() {  # runsvdir picks a new directory up within a few seconds
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do [ -e "$SVDIR/$1/supervise/ok" ] && return 0; sleep 1; done
   return 1
@@ -112,8 +146,9 @@ if [ "$RESTART" = 1 ]; then
   done
 fi
 
-# 5. report ---------------------------------------------------------------------------
+# 6. report ---------------------------------------------------------------------------
 log "mode: $(cat "$CONF/mode")"
+log "supervision: $(phone-supervise status 2>&1 | head -1)"
 for s in $SERVICES; do
   if [ -f "$SVDIR/$s/down" ]; then log "$s: disabled"; else log "$s: $(sv status "$s" 2>&1 | cut -d';' -f1)"; fi
 done

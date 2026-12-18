@@ -43,7 +43,7 @@ WATCHDOG = {
     "ts": NOW - 5, "mode": "observe", "spool": 3,
     "last": {"vpn_up": True, "ping_ok": True, "ping_ms": 132.0, "internet_up": True, "sshd_ok": True,
              "smsgate_ok": True, "vnc_ok": True, "vnc_seconds": 0.012, "vnc_accessibility": True,
-             "adb_armed": True, "tunnel_ok": False},
+             "adb_armed": True, "tunnel_ok": False, "supervisor_ok": False},
     "targets": {"tailscale": {"down_since": None}, "vnc": {"down_since": NOW - 300}},
     "repairs": {"vnc|vnc_start|observed": 2},
 }
@@ -75,6 +75,7 @@ def test_full_render_is_valid_and_complete():
     assert s['phone_temperature_celsius{sensor="cpu"}'] == 27.8
     assert s['phone_app_info{app="droidvnc",version="2.22.3"}'] == 1
     assert s['phone_service_up{service="tunnel"}'] == 0 and s['phone_service_up{service="vnc"}'] == 1
+    assert s['phone_service_up{service="supervisor"}'] == 0
     assert s["phone_tailnet_ping_seconds"] == 0.132
     assert s['phone_watchdog_target_down_seconds{target="vnc"}'] == 300
     assert s['phone_watchdog_target_down_seconds{target="tailscale"}'] == 0
@@ -167,7 +168,8 @@ def test_spool_is_capped(tmp_path):
 
 def looker(**overrides):
     def look(last, now):
-        obs = {"vpn_up": True, "smsgate_ok": True, "adb_armed": True, "vnc_ok": True, "vnc_accessibility": True}
+        obs = {"vpn_up": True, "smsgate_ok": True, "adb_armed": True, "vnc_ok": True, "vnc_accessibility": True,
+               "supervisor_ok": True}
         obs.update(overrides)
         return obs, dict(last, **obs)
     return look
@@ -193,6 +195,24 @@ def test_enforce_mode_runs_the_due_repair_and_counts_the_result():
     assert ran == [("broadcast_connect", True), ("activity_connect", True)]
     assert report["repairs"] == {"tailscale|broadcast_connect|ok": 1, "tailscale|activity_connect|failed": 1}
     assert report["mode"] == "enforce" and report["ts"] == 300
+
+
+def test_lost_supervision_asks_the_termux_app_and_only_in_enforce_mode(monkeypatch):
+    ran, report = [], {}
+    for now in (0, 60, 120):
+        watchdog.step(report, now, "observe", do=lambda *a: ran.append(a) or (True, "x"),
+                      look=looker(supervisor_ok=False))
+    assert ran == [] and report["repairs"] == {"supervisor|supervise|observed": 1}
+    calls = []
+    monkeypatch.setattr(watchdog, "run", lambda argv, timeout=0: calls.append(argv) or (0, ""))
+    assert watchdog.execute("supervise", False) == (True, "local"), "works without adb"
+    assert calls == [["phone-supervise", "request"]]
+
+
+def test_metric_is_absent_until_the_watchdog_has_looked():
+    old = dict(WATCHDOG, last={k: v for k, v in WATCHDOG["last"].items() if k != "supervisor_ok"})
+    s = samples(collect.build(snapshot(), old, NOW).render())
+    assert 'phone_service_up{service="supervisor"}' not in s and 'phone_service_up{service="vnc"}' in s
 
 
 def test_report_round_trips_through_json():
