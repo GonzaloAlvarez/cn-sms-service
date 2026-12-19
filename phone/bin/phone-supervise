@@ -9,11 +9,12 @@
 #   phone-supervise request    ask the Termux app to run `ensure` as one of its own tasks
 #
 # runit restarts a service that dies; nothing restarts runit. OxygenOS's cleaner
-# (Athena, every night at 02:10) kills Termux child processes whose parent is
-# gone, the ones re-parented to init: first the runsvdir that termux-services
-# daemonises, a night later the runsv processes it left behind. The services
-# keep running after that, unsupervised, and each one that dies stays dead: on
-# 2026-12-18 the tunnel did, and sshd would have been next.
+# (Athena) kills Termux child processes whose parent is gone, the ones
+# re-parented to init: first the runsvdir that termux-services daemonises, at
+# its next run the runsv processes that one left behind. The services keep
+# running after that, unsupervised, and each one that dies stays dead: on
+# 2026-12-18 the cleaner ran at 02:10, the tunnel died seven minutes later and
+# stayed down, and sshd would have been next.
 #
 # So `ensure` starts runsvdir in the foreground and stays its parent, and it is
 # itself a task of the Termux app: nothing in the tree is re-parented to init.

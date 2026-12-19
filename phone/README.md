@@ -47,14 +47,14 @@ Helpers on PATH: `phone-status`, `phone-supervise`, `phone-adb` (adb to the phon
 
 ### Supervision
 
-runit restarts a service that dies; nothing restarts runit. OxygenOS's process cleaner (Athena, `com.oplus.athena`) runs every night at 02:10 phone time, and besides cached apps it kills Termux child processes whose parent is gone (`o-kill(71)` in `logcat -b events`). termux-services starts `runsvdir` as a daemon, so it is the first to go; the `runsv` processes it leaves behind follow one night later. The services survive both nights and look healthy, but the next one that dies stays dead. That is how the tunnel stayed down on 2026-12-18, with sshd, the exporter and the watchdog one cleaner run away from the same end.
+runit restarts a service that dies; nothing restarts runit. OxygenOS's process cleaner (Athena, `com.oplus.athena`) kills, besides cached apps, Termux child processes whose parent is gone (`o-kill(71)` in `logcat -b events`). It was caught once, on 2026-12-18 at 02:10 phone time after a day in which nobody had touched the phone; the following night, half an hour after the screen had been used, it did not run at that time, and what decides when it runs is not known. termux-services starts `runsvdir` as a daemon, so it is the first to go; the `runsv` processes it leaves behind follow at the cleaner's next run. The services survive both and look healthy, but the next one that dies stays dead. That is how the tunnel stayed down on 2026-12-18, with sshd, the exporter and the watchdog one cleaner run away from the same end.
 
 `phone-supervise` therefore starts `runsvdir` in the foreground and stays its parent, and it is itself a task of the Termux app, so nothing in the tree is re-parented to init. Once the new `runsvdir` runs it stops what an old tree left without a parent (a new `runsv` cannot take the lock of an old one, a new sshd cannot bind the port of an old one); ssh sessions are not touched, only the listener is replaced. If sshd has not settled under runit after 40 seconds it starts a plain `sshd`, so that a door exists.
 
 | Runs `phone-supervise ensure` | When |
 |---|---|
 | Termux:Boot, `~/.termux/boot/00-services` (after the wake lock; falls back to termux-services' own start) | after a reboot |
-| Android's JobScheduler, job 9108 of Termux:API (`termux-job-scheduler -p` lists it) | every 15 minutes, in any watchdog mode, even when every Termux process but the app is gone |
+| Android's JobScheduler, job 9108 of Termux:API (`termux-job-scheduler -p` lists it) | once in every 15-minute period (two runs are at most 30 minutes apart), in any watchdog mode, even when every Termux process but the app is gone |
 | the watchdog (`phone-supervise request`) | at the second failed check, in `enforce` mode |
 | `setup.sh` | on every run that finds the tree unhealthy |
 
@@ -84,7 +84,8 @@ It never toggles Wi-Fi, force-stops an app or reboots: Wi-Fi is the only data pa
 | App info → Battery usage → **Allow background activity** and **Allow auto launch** (OxygenOS's own switches, UI only) for droidVNC-NG, Termux, Termux:Boot, SMSGate and Tailscale | OxygenOS freezes a background app about 30 s after the screen turns off (a frozen droidVNC-NG accepts connections and never answers, which is what "VNC does not connect" looked like), and it does not start an app at boot without auto launch. On 2026-12-16 droidVNC-NG had neither, Termux:Boot had neither and Termux had no auto launch; SMSGate and Tailscale already had both |
 | `device_config put activity_manager max_phantom_processes 2147483647` (with sync disabled) | Android 12 kills Termux's child processes otherwise |
 | droidVNC-NG: Start on Boot on; Intent API access key = the content of `~/.config/cn-phone/vnc-access-key` | VNC returns after a reboot and can be restarted without a tap |
-| Termux:Boot and Termux:API installed from F-Droid, same source as Termux | boot start; battery and Wi-Fi readings without adb |
+| Termux:Boot and Termux:API installed from F-Droid, same source as Termux | boot start; battery and Wi-Fi readings without adb; the supervision job |
+| SMSGate: Settings → Ping → Interval 300 s, then Home → Stop service, Start service (the running service keeps the old interval) | the heartbeat behind `SmsPhoneSilent` (two hours); it was 20 s until 2026-12-19, and every ping costs the queue worker a run |
 
 ## Install and update
 
@@ -116,11 +117,17 @@ The session drops when the VPN comes up; reconnect over the tailnet. If the broa
 
 **adb is not armed** (after every reboot). In VNC: Settings → System settings → Developer options → Wireless debugging: on. The watchdog re-arms adb within five minutes; by hand `phone-adb-rearm`. Pairing is not needed again.
 
-**Supervision is lost** (alert `PhoneSupervisionLost`, `phone_service_up{service="supervisor"}` 0). `phone-supervise status` names what is missing; `phone-supervise ensure` restores it and `~/.local/state/cn-phone/supervise.log` says what it did. The job does the same within 15 minutes, so the alert means that did not work: `termux-job-scheduler -p` must list job 9108 (`setup.sh` schedules it), and `logcat -d -b events | grep o-kill` shows what the cleaner killed last night.
+**Supervision is lost** (alert `PhoneSupervisionLost`, `phone_service_up{service="supervisor"}` 0). `phone-supervise status` names what is missing; `phone-supervise ensure` restores it and `~/.local/state/cn-phone/supervise.log` says what it did. The job does the same within 30 minutes, so the alert (45 minutes) means that did not work: `termux-job-scheduler -p` must list job 9108 (`setup.sh` schedules it), and `logcat -d -b events | grep o-kill` shows what the cleaner killed, if it ran within the last few hours (the buffer holds no more).
 
 **sshd is gone.** It is supervised, so the supervision tree is gone and sshd died after it. Open Termux on the phone (VNC), which starts termux-services' own daemon, then run `phone-supervise ensure` over ssh.
 
 **The tunnel does not come up.** `sv status cn-phone-tunnel` first: `runsv not running` is lost supervision (above), not the tunnel. Otherwise `tail $PREFIX/var/log/sv/cn-phone-tunnel/current`. A refused key means the VPS side changed: `sudo phone-tunnel/sshd/install.sh --check` there.
+
+**Webhooks arrive in a burst every five hours** (`SmsPhoneSilent` fires and resolves on that rhythm; `docker logs cloudnet-sms-archive-1` on the VPS shows some 900 `system:ping` within two minutes, then nothing). SMSGate 1.70.0 sends every webhook from one queue worker, and the worker ends each run by deleting the queue rows that are older than seven days in a single statement. After a long outage there are more of them than SQLite accepts bind variables: `logcat` has `SQLiteLog: (1) too many SQL variables in "DELETE FROM webhook_queue WHERE id IN (?,?,…` and `WM-WorkerWrapper: Worker result RETRY for Work [ … WebhookQueueProcessorWorker ]`. Android then reschedules the worker five hours later (WorkManager's longest backoff) and a new event does not start it sooner, so a real SMS waits for the next run too. The 68 days off the tailnet in 2026 are the source: three pings a minute, every one failed for good, some 290,000 rows by arithmetic (the table itself cannot be read). Prompt delivery stopped on 2026-12-16 at 22:55 phone time, which by the app's source is when the worker first got as far as its clean-up again. The rows are in the app's private database, which only root or a wipe of the app's data reaches, and no release up to 1.80.2 changes the clean-up. From 1.71.1 on a new event replaces the waiting worker, which brings delivery back without curing the clean-up.
+
+That is what was done on 2026-12-19: SMSGate was upgraded in place to 1.79.7 (below) and pings arrive within two seconds again. The clean-up still fails after every run (the two `logcat` lines above remain, 7 to 15 seconds of work each time), which is why the ping interval went from 20 to 300 seconds. The cure is a release that deletes in batches, or a wipe of the app's data followed by setting it up again: local server and its credentials, the webhook signing key (`SMS_WEBHOOK_SIGNING_KEY` in Kauket's `vps.cn_root_docker_env`), the three webhooks, the ping interval and the SMS permission. The device ID is stored, so it survives an upgrade; after a wipe, 1.79.1 and later derive a new, shorter one, and `SMS_ALLOWED_DEVICE_ID` on the VPS has to follow it.
+
+**Upgrading SMSGate.** It is not a Play Store app: download `app-release.apk` of the release from GitHub in Termux, compare `sha256sum` with the digest GitHub shows for the asset, then `phone-adb install -r app-release.apk`. The command waits while Play Protect shows "Harmful app blocked" on the screen; `phone-ui wake; phone-ui shot`, then "More details" and "Install anyway". Settings, webhooks and the device ID are kept and the app starts again by itself (an `app:started` webhook arrives). There is no way back to an older version without wiping the app's data. Read the release notes first: 1.80.0 carries its author's warning not to use it in local-server mode.
 
 ## Termux upgrades
 
@@ -146,8 +153,12 @@ Android itself cannot be tested off the device. What was exercised on the real p
 | 2026-12-15 | Always-on VPN set through the settings screen | `always_on_vpn_app=com.tailscale.ipn`, lockdown 0 |
 | 2026-12-16 | droidVNC-NG with the screen off, before and after "Allow background activity" | before: frozen 30 s after screen-off (`freezer:/frozen`), requests queue unanswered; after: still serving after 4 minutes of screen-off |
 | 2026-12-15 | adb from klaus through an ssh forward (the path scrcpy uses) | accepted after the one-time dialog; the scrcpy window itself was not looked at |
+| 2026-12-18 | `setup.sh` on the phone after the cleaner had killed the tree (every service still running, without a parent) | the Termux app started the tree, the six leftovers were stopped, sshd, exporter, watchdog and tunnel were back under runit within five seconds; the ssh session that ran it stayed up; `ssh phone-oob` worked again |
+| 2026-12-18 | Drill: `kill -9` of `runsvdir` and every `runsv`, nobody connected | the watchdog reported it at its second check (observe mode, so it only said what it would do); job 9108 restored the tree 14 minutes later |
+| 2026-12-19 | SMSGate 1.70.0 → 1.79.7 in place, Play Protect answered with "Install anyway" | settings, webhooks and device ID kept; the app restarted by itself; pings reached the archive within two seconds instead of once in five hours |
+| 2026-12-19 | Ping interval 300 s, service stopped and started in the app | the next ping arrived 300 s after the start |
 
-Not yet verified: a reboot (Termux:Boot, Always-on VPN and droidVNC-NG's start on boot; the OxygenOS auto-launch switches they need are set), an update of Tailscale with Always-on VPN set, and the watchdog in `enforce` mode.
+Not yet verified: a reboot (Termux:Boot, which now starts the tree through `phone-supervise`, Always-on VPN and droidVNC-NG's start on boot; the OxygenOS auto-launch switches they need are set), a run of the cleaner against the new tree (none has happened since it was started on 2026-12-18), an update of Tailscale with Always-on VPN set, and the watchdog in `enforce` mode.
 
 ## Deliberate deviations from the homelab conventions
 
@@ -163,5 +174,5 @@ Not yet verified: a reboot (Termux:Boot, Always-on VPN and droidVNC-NG's start o
 - `phone-ui dump` (uiautomator) fails on this phone with "could not get idle state"; use `phone-ui shot`.
 - OxygenOS's "Allow background activity" and "Allow auto launch" exist only in its settings UI; they cannot be read or set through adb, so after an app reinstall they have to be set again by hand (screenshots and taps).
 - adbd listens on port 5555 on the phone's Wi-Fi as well as on loopback. It accepts authorised keys only.
-- The adb server in Termux is a daemon, so the cleaner kills it every night at 02:10. The next `phone-adb` call starts it again; nothing needs it in between.
+- The adb server in Termux is a daemon, so the cleaner kills it whenever it runs. The next `phone-adb` call starts it again; nothing needs it in between.
 - What the cleaner picks is inferred from the kills of 2026-12-18 (every process it killed had init as its parent, every survivor had not). The job and the alert do not depend on that being the whole rule.
