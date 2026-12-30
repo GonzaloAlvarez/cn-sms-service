@@ -62,7 +62,7 @@ From a terminal or an ssh session `phone-supervise ensure` hands over to the Ter
 
 ### The watchdog
 
-Mode is in `~/.config/cn-phone/mode`: `observe` (default: it logs what it would do and runs nothing) or `enforce`. Switch with `phone/setup.sh --mode enforce`.
+Mode is in `~/.config/cn-phone/mode`: `observe` (default: it logs what it would do and runs nothing) or `enforce`. Switch with `phone/setup.sh --mode enforce`; the watchdog reads the mode on every loop, so nothing is restarted. This phone has been in `enforce` since 2026-12-30, after twelve days in `observe` in which the only thing it proposed was launching SMSGate during a network outage.
 
 | Target | Down when | Repair, in order |
 |---|---|---|
@@ -157,8 +157,13 @@ Android itself cannot be tested off the device. What was exercised on the real p
 | 2026-12-18 | Drill: `kill -9` of `runsvdir` and every `runsv`, nobody connected | the watchdog reported it at its second check (observe mode, so it only said what it would do); job 9108 restored the tree 14 minutes later |
 | 2026-12-19 | SMSGate 1.70.0 → 1.79.7 in place, Play Protect answered with "Install anyway" | settings, webhooks and device ID kept; the app restarted by itself; pings reached the archive within two seconds instead of once in five hours |
 | 2026-12-19 | Ping interval 300 s, service stopped and started in the app | the next ping arrived 300 s after the start |
+| 2026-12-22 | A Play Store update of Tailscale (to 1.106.7) with Always-on VPN set: the event behind the 68 days | the watchdog saw the VPN down at one check and up at the next, 60 s later; Android restarted it and no repair was needed |
+| 2026-12-26 | 42 minutes without a network path, 02:10 to 02:52 phone time (the VPS could neither ping nor scrape the phone; `PhoneOffTailnet` fired and cleared) | the VPN interface kept its address, so nothing was proposed for Tailscale; SMSGate's `/health` failed meanwhile and the watchdog proposed `smsgate_start` three times (observe mode); everything came back by itself. What cut the network is not known |
+| 2026-12-30 | Watchdog switched to `enforce` (`setup.sh --mode enforce` through the second door) | `mode: now enforce` in the events at the next loop, `phone_watchdog_enforcing` 1, `PhoneWatchdogObserveOnly` resolved |
+| 2026-12-30 | Drill in `enforce`: `phone-vnc stop` | down at the third failed check (5 min 16 s after the stop), `vnc_start` ran at once with result ok, up at the following check two minutes later; the accessibility service stayed on |
+| 2026-12-30 | Drill in `enforce`: `DISCONNECT_VPN` broadcast through the second door | Always-on VPN does not undo a disconnect asked of the app: the VPN stayed down until the watchdog sent `CONNECT_VPN` at two minutes (result ok); up was logged 180 s after down. The second door answered throughout |
 
-Not yet verified: a reboot (Termux:Boot, which now starts the tree through `phone-supervise`, Always-on VPN and droidVNC-NG's start on boot; the OxygenOS auto-launch switches they need are set), a run of the cleaner against the new tree (none has happened since it was started on 2026-12-18), an update of Tailscale with Always-on VPN set, and the watchdog in `enforce` mode.
+Not yet verified: a reboot (Termux:Boot, which now starts the tree through `phone-supervise`, Always-on VPN and droidVNC-NG's start on boot; the OxygenOS auto-launch switches they need are set); a run of the cleaner against the new tree (the tree has run with the same processes since 2026-12-18, but whether the cleaner ran in that time is not known); and, in `enforce` mode, every repair other than the two drilled above: launching SMSGate, switching the accessibility service back on, re-arming adb, restoring supervision, Tailscale's second step (`AutomationActivity`), and a Tailscale that was force-stopped or reinstalled.
 
 ## Deliberate deviations from the homelab conventions
 
